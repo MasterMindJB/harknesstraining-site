@@ -2,7 +2,9 @@
 
 > Harkness Training Solutions (HTS) helps leaders, especially new managers, rehearse hard conversations before they are real. Mishandled conversations cost teams trust, talent, and time.
 
-Harkness Training Solutions trains leaders and teams to handle high-stakes conversations under pressure. A session has three parts. Learn a simple storytelling framework: character, goal, challenge, resolution. Practice the conversation you are actually dreading with an improv actor briefed to push back the way the other person would: interrupting, doubting, going quiet. Feedback from peers, immediately, in the form “When you said ___, I felt ___.” Then you run it again.
+Last updated: 2026-12-01
+
+Harkness Training Solutions trains leaders and teams to handle tricky conversations under pressure. A session has three parts. Learn a simple storytelling framework: character, goal, challenge, resolution. Practice the conversation you are actually dreading with an improv actor briefed to push back the way the other person would: interrupting, doubting, going quiet. Feedback from peers, immediately, in the form “When you said ___, I felt ___.” Then you run it again.
 
 This is for leaders, especially new managers. Many of them work at hard-tech companies in the South Bay of Los Angeles: space, defense, and aerospace. It is not only for engineers. An individual can start at a free Open Lab and can join the monthly Practice Lab. A team starts with a free 30-minute demo or a Kickoff, then a Pilot or the Full Program.
 
@@ -18,11 +20,11 @@ Trust, talent, and time. It costs the person who has the conversation and the te
 
 ## Offers and prices
 
-Prices below are the public list prices, per person. Founding rates lock in for teams that start by Dec 31, 2026. Teams of 15 to 20 people get 10% off the Kickoff, Pilot, and Full Program. Over 20 people, ask for a cohort quote. The team rate does not apply to Practice Lab.
+Prices below are the public list prices, per person, except the Kickoff. Founding rates lock in for teams that start by Dec 31, 2026. Over 20 people, ask for a cohort quote.
 
 - Open Lab: free, 90 minutes. Try it yourself. https://harknesstraining.com/open-lab
 - Demo: free, 30 minutes, for teams. https://harknesstraining.com/demo
-- Kickoff: $150. One 75-minute session. Credited in full toward the Pilot. https://harknesstraining.com/#programs
+- Kickoff: a flat price per engagement. One 75-minute session. Credited in full toward the Pilot. Pricing is shared on the demo. https://harknesstraining.com/#programs
 - Pilot: $650. Three sessions, weeks 1–3. https://harknesstraining.com/#programs
 - Full Program: $2,500. Five sessions, with a before-and-after results report. https://harknesstraining.com/#programs
 - Practice Lab: $395 per month. Two sessions a month, to keep the skill sharp. https://harknesstraining.com/#programs
@@ -48,7 +50,10 @@ Later dates are listed on https://harknesstraining.com/open-lab as they come up.
 - Pricing (same figures as the home page): https://harknesstraining.com/pricing
 - Custom programs: https://harknesstraining.com/custom
 - Book a demo: https://harknesstraining.com/demo
-- FAQ: https://harknesstraining.com/#faq
+- FAQ: https://harknesstraining.com/faq
+- Compare: https://harknesstraining.com/compare
+- For AI assistants: https://harknesstraining.com/ai-info
+- Signup questions on the home page: https://harknesstraining.com/#faq
 - Short summary for tools: https://harknesstraining.com/llms.txt
 
 ## FAQ
@@ -87,7 +92,7 @@ What is an Open Lab?
 Open Lab is free and runs 90 minutes. It starts with why conversations get mishandled, then 5 to 10 minutes on a storytelling framework: character, goal, challenge, resolution. One person practices a conversation they are dreading with an improv actor, the room gives feedback, and they run it again. Upcoming online sessions are 12:00–1:30 PM Pacific on Thursday, November 19, 2026; Thursday, December 10, 2026; and Thursday, January 7, 2027. December 10 also has an in-person session in El Segundo at 6:00–7:30 PM Pacific.
 
 How much does Harkness Training Solutions cost?
-Open Lab is free. A demo for teams is free and runs 30 minutes. Founding rates lock in for teams that start by Dec 31, 2026. Per person: Kickoff $150 (one 75-minute session, credited in full toward the Pilot), Pilot $650 (three sessions), Full Program $2,500 (five sessions, with a before-and-after results report), Practice Lab $395 a month (two sessions a month). Teams of 15 to 20 people get 10% off the Kickoff, Pilot, and Full Program. Over 20 people, ask for a cohort quote. Custom programs are quoted.
+Open Lab is free. A demo for teams is free and runs 30 minutes. Founding rates lock in for teams that start by Dec 31, 2026. Kickoff is a flat price per engagement: one 75-minute session, credited in full toward the Pilot, with pricing shared on the demo. Per person: Pilot $650 (three sessions), Full Program $2,500 (five sessions, with a before-and-after results report), Practice Lab $395 a month (two sessions a month). Over 20 people, ask for a cohort quote. Custom programs are quoted.
 
 Who is Harkness Training for?
 Leaders who have hard conversations to handle, especially new managers. Many of them work at hard-tech companies in the South Bay: space, defense, and aerospace. An individual can start at a free Open Lab. A team can start with a free 30-minute demo or a Kickoff.

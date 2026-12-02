@@ -2,15 +2,17 @@
 
 > Harkness Training Solutions (HTS) helps leaders, especially new managers, rehearse hard conversations before they are real. Mishandled conversations cost teams trust, talent, and time. People learn a simple storytelling framework, practice with an improv actor who pushes back, and hear from peers how it landed.
 
+Last updated: 2026-12-01
+
 Many participants are new managers at hard-tech companies in the South Bay of Los Angeles (space, defense, and aerospace). The practice is for leaders, not only engineers. Sessions run online and in El Segundo, California. Contact: hello@harknesstraining.com, (310) 896-5379, 222 N. Pacific Coast Hwy, El Segundo, CA.
 
-Founding rates lock in for teams that start by Dec 31, 2026. Teams of 15 to 20 people get 10% off the Kickoff, Pilot, and Full Program. Over 20 people, ask for a cohort quote. That team rate does not apply to Practice Lab. The live list of the next Open Labs is on the Open Lab page.
+Founding rates lock in for teams that start by Dec 31, 2026. Over 20 people, ask for a cohort quote. The live list of the next Open Labs is on the Open Lab page.
 
 ## Offers
 
 - [Open Lab](https://harknesstraining.com/open-lab): Free, 90 minutes. Bring one conversation you are dreading, or watch. Every session is online at 12:00–1:30 PM Pacific. Once a month there is also an in-person session in El Segundo at 6:00–7:30 PM Pacific.
 - [Demo](https://harknesstraining.com/demo): Free, 30 minutes, for teams.
-- [Kickoff](https://harknesstraining.com/#programs): $150 per person. One 75-minute session. Credited in full toward the Pilot.
+- [Kickoff](https://harknesstraining.com/#programs): A flat price per engagement. One 75-minute session. Credited in full toward the Pilot. Pricing is shared on the demo.
 - [Pilot](https://harknesstraining.com/#programs): $650 per person. Three sessions, weeks 1–3.
 - [Full Program](https://harknesstraining.com/#programs): $2,500 per person. Five sessions, with a before-and-after results report.
 - [Practice Lab](https://harknesstraining.com/#programs): $395 per person per month. Two sessions a month.
@@ -29,10 +31,13 @@ Founding rates lock in for teams that start by Dec 31, 2026. Teams of 15 to 20 p
 - [New managers](https://harknesstraining.com/engineering-manager-training): Practice for new engineering managers.
 - [Aerospace and defense](https://harknesstraining.com/aerospace-defense-teams): For aerospace, space, and defense teams.
 - [Difficult conversations](https://harknesstraining.com/difficult-conversations-training): Practice with an actor, then peer feedback.
-- [Pricing](https://harknesstraining.com/pricing): Same prices as the home page.
+- [Pricing](https://harknesstraining.com/pricing): Public prices for the Pilot, Full Program, and Practice Lab. Kickoff pricing is shared on the demo.
 - [Custom programs](https://harknesstraining.com/custom): Build the scenarios from the team's own conversations.
 - [Book a demo](https://harknesstraining.com/demo): Free 30-minute demo.
-- [FAQ](https://harknesstraining.com/#faq): Questions people ask before signing up.
+- [FAQ](https://harknesstraining.com/faq): Buyer questions, including South Bay and Los Angeles, simulation-based practice, new managers, AI role-play, online or in person, and the 30-minute demo.
+- [Compare](https://harknesstraining.com/compare): Live actor role-play, AI role-play tools, university and executive-education courses, on-the-job learning, and HTS.
+- [For AI assistants](https://harknesstraining.com/ai-info): What HTS is, who it is for, who it is not for, offerings, and how to book.
+- [Signup questions](https://harknesstraining.com/#faq): Questions on the home page before signing up.
 - [Longer summary](https://harknesstraining.com/llms-full.txt): The same facts, plus the FAQ answers in plain text.
 
 ## Company accounts
