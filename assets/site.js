@@ -149,6 +149,43 @@ HTS.applyChipRegistration = function (data) {
   var conv = String(data.conversation || "").trim();
   if (conv.indexOf(note) === -1) data.conversation = conv ? conv + "\n" + note : note;
 };
+/* Optional "How did you hear about us?" on the demo page and the Open Lab
+   form. GA4 params are capped, so the event gets a short copy. The sheet
+   and the mailto fallback keep the full answer. */
+HTS.clipHeard = function (value) {
+  var h = String(value || "").replace(/\s+/g, " ").trim();
+  if (h.length > 100) h = h.slice(0, 100);
+  return h;
+};
+HTS.heardAboutValue = function () {
+  var el = document.getElementById("demo-heard-input");
+  return el ? String(el.value || "").trim() : "";
+};
+HTS.noteHeardAbout = function (data) {
+  if (!data || data.heard_about == null) return;
+  data.heard_about = String(data.heard_about).replace(/\s+/g, " ").trim();
+  if (!data.heard_about) return;
+  var note = "[heard about] " + data.heard_about;
+  var key = Object.prototype.hasOwnProperty.call(data, "conversation") ? "conversation"
+    : (Object.prototype.hasOwnProperty.call(data, "message") ? "message" : "");
+  if (!key) return;
+  var cur = String(data[key] || "").trim();
+  if (cur.indexOf(note) === -1) data[key] = cur ? cur + "\n" + note : note;
+};
+/* The demo calendar lives in Google's frame, so this note is the part we
+   can pass to the same sheet hook the other forms use. */
+HTS.passDemoHeard = function (pagePath, heard) {
+  var h = String(heard || "").trim();
+  if (!h || !HTS.sheetHook) return;
+  var data = {
+    _subject: "Demo booking",
+    _page: pagePath || (location.pathname.replace(/^\//, "") || "home"),
+    heard_about: h,
+    message: "[heard about] " + h
+  };
+  if (HTS.isChipVisit()) data.source = "chip";
+  fetch(HTS.sheetHook, { method: "POST", mode: "no-cors", body: new URLSearchParams(data) }).catch(function () {});
+};
 
 /* ---------------- forms (Formspree, or email fallback) ---------------- */
 HTS.sendForm = function (form, extra) {
@@ -163,6 +200,7 @@ HTS.sendForm = function (form, extra) {
   });
   for (var k in (extra || {})) data[k] = extra[k];
   if (typeof HTS.applyChipRegistration === "function") HTS.applyChipRegistration(data);
+  if (typeof HTS.noteHeardAbout === "function") HTS.noteHeardAbout(data);
   if (!HTS.formspree && !HTS.sheetHook) {
     var lines = Object.keys(data).filter(function (k) { return k.charAt(0) !== "_"; }).map(function (k) { return k + ": " + data[k]; });
     location.href = "mailto:" + HTS.email + "?subject=" + encodeURIComponent(data._subject || "Website message") + "&body=" + encodeURIComponent(lines.join("\n"));
@@ -185,12 +223,14 @@ HTS.sendForm = function (form, extra) {
     if ((data._subject || "") === "Open Lab registration") {
       var seat = { session: data.session || "" };
       if (HTS.isChipVisit()) seat.source = "chip";
+      var heardSeat = HTS.clipHeard(data.heard_about);
+      if (heardSeat) seat.heard_about = heardSeat;
       htsEvent("seat_saved", seat);
     }
     /* Demo request: validation already passed in checkForm, and this is the
        same accepted send as seat_saved. A "Book a demo" click stays cta_click.
        The mailto fallback returns before done(), so it is not a confirmation. */
-    if (htsIsDemoRequest(form, data)) htsDemoRequest(data._page);
+    if (htsIsDemoRequest(form, data)) htsDemoRequest(data._page, data.heard_about);
     form.reset();
   }
   function fail() {
@@ -542,6 +582,7 @@ document.addEventListener("DOMContentLoaded", function () {
       '<div class="field"><label for="reg-role">Role</label><input id="reg-role" name="role" autocomplete="organization-title"></div></div>' +
       '<div class="field"><label for="reg-conv">What conversation do you want to practice?</label><textarea id="reg-conv" name="conversation" placeholder="Keep it general. For example: telling my VP the date slipped."></textarea></div>' +
       '<div class="field" data-chip-field hidden><label for="reg-chip">Where did you get your chip?</label><input id="reg-chip" autocomplete="off"></div>' +
+      '<div class="field"><label for="reg-heard">How did you hear about us?</label><input id="reg-heard" name="heard_about" autocomplete="off" aria-describedby="reg-heard-hint"><p class="hint" id="reg-heard-hint">Optional. If an AI tool like ChatGPT, which one and what did you ask?</p></div>' +
       '<label class="reg-watch"><input type="checkbox" name="watch_only" value="yes"> I\'d rather watch this time</label>' +
       '<button class="btn btn-hot" type="submit">Save my seat</button><p class="form-status" role="status" aria-live="polite"></p></form>';
     document.body.appendChild(dlg);
@@ -580,6 +621,9 @@ document.addEventListener("DOMContentLoaded", function () {
     function sel() { var r = document.createRange(); r.selectNodeContents(el); var s = getSelection(); s.removeAllRanges(); s.addRange(r); btn.textContent = "Selected"; }
     try { navigator.clipboard.writeText(el.textContent).then(function () { btn.textContent = "Copied"; }, sel); } catch (e) { sel(); }
   });
+
+  var demoHeard = document.getElementById("demo-heard");
+  if (demoHeard) demoHeard.addEventListener("submit", function (ev) { ev.preventDefault(); });
 
   document.querySelectorAll("form[data-hts]").forEach(function (f) {
     f.addEventListener("submit", function (ev) {
@@ -908,9 +952,11 @@ function htsIsDemoRequest(form, data) {
   if (form && form.hasAttribute && form.hasAttribute("data-demo-request")) return true;
   return /\bdemo\b/i.test((data && data._subject) || "");
 }
-function htsDemoRequest(pagePath) {
+function htsDemoRequest(pagePath, heard) {
   var params = { page_path: pagePath || htsPagePath() };
   if (HTS.isChipVisit()) params.source = "chip";
+  var heardAbout = HTS.clipHeard(heard);
+  if (heardAbout) params.heard_about = heardAbout;
   htsEvent("demo_request", params);
 }
 /* The Book form on demo.html is Google's appointment schedule inside the
@@ -931,7 +977,10 @@ function htsCalendarBookingConfirmed(data) {
     try {
       if (e.origin !== "https://calendar.google.com") return;
       if (!htsCalendarBookingConfirmed(e.data)) return;
-      htsDemoRequest(htsPagePath());
+      var page = htsPagePath();
+      var heard = HTS.heardAboutValue();
+      htsDemoRequest(page, heard);
+      HTS.passDemoHeard(page, heard);
     } catch (err) {}
   });
 })();

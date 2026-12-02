@@ -411,4 +411,67 @@ test("registration payload includes the chip field and never calls Apps Script",
   `);
   assert.equal(plainDemo.page_path, "demo");
   assert.equal(plainDemo.source, undefined);
+
+  const heardReg = await evaluate(chrome.cdp, plain.sessionId, `
+    window.__posts = [];
+    HTS.sheetHook = "http://127.0.0.1/stub-hook";
+    var input = document.querySelector("#reg-heard");
+    input.value = "ChatGPT, asked about practice for new managers in El Segundo";
+    document.querySelector("#reg-name").value = "Test Person";
+    document.querySelector("#reg-email").value = "test.person@example.com";
+    document.querySelector("#reg-conv").value = "telling my VP the date slipped";
+    document.querySelector("dialog.reg form").requestSubmit();
+    input.required === false && input.getAttribute("name") === "heard_about"
+  `);
+  assert.equal(heardReg, true);
+  const heardBody = await waitFor(chrome.cdp, plain.sessionId, `(window.__posts.find(function (p) { return p.body.indexOf("heard_about=ChatGPT") !== -1; }) || {}).body || ""`);
+  const heardParams = Object.fromEntries(new URLSearchParams(heardBody));
+  assert.equal(heardParams.heard_about, "ChatGPT, asked about practice for new managers in El Segundo");
+  assert.match(heardParams.conversation, /telling my VP the date slipped/);
+  assert.match(heardParams.conversation, /\[heard about\] ChatGPT, asked about practice for new managers in El Segundo/);
+  assert.equal(heardParams._subject, "Open Lab registration");
+  const heardSeats = (await layer(chrome.cdp, plain.sessionId)).filter((e) => e.name === "seat_saved" && e.params && e.params.heard_about);
+  assert.equal(heardSeats.length, 1);
+  assert.equal(heardSeats[0].params.heard_about, "ChatGPT, asked about practice for new managers in El Segundo");
+  assert.equal(heardSeats[0].params.source, undefined);
+
+  const heardDemo = await evaluate(chrome.cdp, demoPlain.sessionId, `(function () {
+    window.__posts = [];
+    var input = document.querySelector("#demo-heard-input");
+    input.value = "   ";
+    document.querySelector("#demo-heard").requestSubmit();
+    window.dispatchEvent(new MessageEvent("message", { origin: "https://calendar.google.com", data: "booking_confirmed" }));
+    var emptyHit = null;
+    Array.prototype.forEach.call(window.dataLayer || [], function (a) {
+      if (a && a[0] === "event" && a[1] === "demo_request") emptyHit = a[2] || {};
+    });
+    var postsAfterEmpty = window.__posts.length;
+    input.value = "ChatGPT, asked what HTS is";
+    window.dispatchEvent(new MessageEvent("message", { origin: "https://calendar.google.com", data: "booking_confirmed" }));
+    var hits = [];
+    Array.prototype.forEach.call(window.dataLayer || [], function (a) {
+      if (a && a[0] === "event" && a[1] === "demo_request") hits.push(a[2] || {});
+    });
+    return {
+      stayed: location.pathname,
+      required: input.required,
+      postsAfterEmpty: postsAfterEmpty,
+      posts: window.__posts.map(function (p) { return { url: p.url, body: p.body }; }),
+      emptyHeard: emptyHit ? emptyHit.heard_about || "" : "missing",
+      last: hits[hits.length - 1]
+    };
+  })()`);
+  assert.equal(heardDemo.required, false);
+  assert.equal(heardDemo.stayed, "/demo");
+  assert.equal(heardDemo.emptyHeard, "");
+  assert.equal(heardDemo.postsAfterEmpty, 0);
+  assert.equal(heardDemo.last.page_path, "demo");
+  assert.equal(heardDemo.last.source, undefined);
+  assert.equal(heardDemo.last.heard_about, "ChatGPT, asked what HTS is");
+  assert.equal(heardDemo.posts.length, 1);
+  assert.match(heardDemo.posts[0].url, /script\.google\.com/);
+  const demoPass = Object.fromEntries(new URLSearchParams(heardDemo.posts[0].body));
+  assert.equal(demoPass.heard_about, "ChatGPT, asked what HTS is");
+  assert.equal(demoPass._subject, "Demo booking");
+  assert.match(demoPass.message, /\[heard about\] ChatGPT, asked what HTS is/);
 });
