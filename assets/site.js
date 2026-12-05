@@ -105,30 +105,296 @@ HTS.renderSchedule = function (el) {
 };
 
 /* Poker-chip scans. ?s=qr (the QR on the chip) or utm_source=chip counts.
-   A typed /chip visit does not. The first scan in the tab is kept so
-   /open-lab and /demo still know after the query string is gone.
-   Campaign attribution is set in chip.html before page_view. */
+   A typed /chip visit does not. Incoming UTMs win. The defaults below are
+   used only when the landing URL has none of utm_source, utm_medium,
+   utm_campaign, utm_content, or utm_term (the generic chip QR).
+   chip.html sets the same rule on the page_view config, before this file
+   runs. This file saves the person slug and fires chip_scan.
+   Nothing here is a fingerprint: no raw user agent, no canvas, no
+   third-party script besides the GA4 tag already on the page.
+   GA4 custom dimensions (property properties/562003988, measurement id
+   G-5YFXNQWRPW) are listed with display names in README.md. Create those
+   before expecting them in standard reports. They do not backfill.
+   Event params, also the event-scoped dimension parameter names:
+   person_slug, chip_source, chip_medium, chip_campaign, chip_term, chip_s,
+   chip_visit, scan_count, first_scan_ts, landing_ts, chip_landing,
+   timezone, screen_size, device_hint, ua_platform, ua_mobile, browser_lang,
+   chip_referrer.
+   User properties, also the user-scoped dimension parameter names:
+   person_slug, first_scan_ts, chip_source, chip_medium, chip_campaign.
+   Do not send source, medium, campaign, content, or term as event params.
+   GA4 reads those names as campaign attribution. seat_saved and
+   demo_request still send source=chip, as they did before. */
 HTS.chipKey = "hts_utm_source";
+HTS.chipStoreKey = "hts_chip";
+HTS.CHIP_DEFAULTS = { source: "chip", medium: "qr", campaign: "poker-chip" };
+HTS.clipParam = function (value, max) {
+  var s = String(value == null ? "" : value).replace(/\s+/g, " ").trim();
+  if (s.length > max) s = s.slice(0, max);
+  return s;
+};
 HTS.isChipScan = function () {
   try {
     var q = new URLSearchParams(location.search || "");
     return (q.get("s") || "").toLowerCase() === "qr" || (q.get("utm_source") || "").toLowerCase() === "chip";
   } catch (e) { return false; }
 };
+/* Resolved UTMs for this URL. `any` is false only when none of the five
+   utm_* params are present, which is when the defaults apply. */
+HTS.utmFromSearch = function (search) {
+  var q;
+  try { q = new URLSearchParams(search || ""); } catch (e) { q = new URLSearchParams(); }
+  var names = ["source", "medium", "campaign", "content", "term"];
+  var utm = {};
+  var any = false;
+  names.forEach(function (k) {
+    var v = HTS.clipParam(q.get("utm_" + k) || "", 100);
+    if (v) { utm[k] = v; any = true; }
+  });
+  if (!any) utm = { source: HTS.CHIP_DEFAULTS.source, medium: HTS.CHIP_DEFAULTS.medium, campaign: HTS.CHIP_DEFAULTS.campaign };
+  return { any: any, utm: utm, s: HTS.clipParam(q.get("s") || "", 40).toLowerCase() };
+};
+HTS.parseChipStore = function (raw) {
+  if (!raw) return null;
+  try {
+    var o = JSON.parse(raw);
+    return o && typeof o === "object" ? o : null;
+  } catch (e) { return null; }
+};
+HTS.readChipCookie = function () {
+  try {
+    var parts = String(document.cookie || "").split("; ");
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i].indexOf("hts_chip=") !== 0) continue;
+      return HTS.parseChipStore(decodeURIComponent(parts[i].slice("hts_chip=".length)));
+    }
+  } catch (e) {}
+  return null;
+};
+HTS.readChipStore = function () {
+  var session = null, local = null, cookie = null;
+  try { session = HTS.parseChipStore(sessionStorage.getItem(HTS.chipStoreKey)); } catch (e) {}
+  try { local = HTS.parseChipStore(localStorage.getItem(HTS.chipStoreKey)); } catch (e) {}
+  cookie = HTS.readChipCookie();
+  var best = null;
+  [session, local, cookie].forEach(function (o) {
+    if (!o) return;
+    if (!best || (!best.slug && o.slug)) best = o;
+  });
+  if (best) return best;
+  try {
+    if (sessionStorage.getItem(HTS.chipKey) === "chip") {
+      return { source: "chip", medium: "qr", campaign: "poker-chip", content: "", term: "", slug: "", s: "qr" };
+    }
+  } catch (e2) {}
+  return null;
+};
+HTS.chipAttribution = function () {
+  var o = HTS.readChipStore();
+  if (!o) return null;
+  if (!o.slug && !o.source && !o.first_scan_ts) return null;
+  return {
+    slug: o.slug || "",
+    source: o.source || "",
+    medium: o.medium || "",
+    campaign: o.campaign || "",
+    content: o.content || o.slug || "",
+    term: o.term || "",
+    s: o.s || "",
+    first_scan_ts: o.first_scan_ts || "",
+    landing_ts: o.landing_ts || "",
+    landing_page: o.landing_page || ""
+  };
+};
+HTS.writeChipStore = function (o) {
+  var json = JSON.stringify(o);
+  try { localStorage.setItem(HTS.chipStoreKey, json); } catch (e) {}
+  try { sessionStorage.setItem(HTS.chipStoreKey, json); } catch (e2) {}
+  try { sessionStorage.setItem(HTS.chipKey, "chip"); } catch (e3) {}
+  try {
+    var slim = {
+      v: 1,
+      slug: o.slug || "",
+      source: o.source || "",
+      medium: o.medium || "",
+      campaign: o.campaign || "",
+      content: o.content || "",
+      term: o.term || "",
+      s: o.s || "",
+      first_scan_ts: o.first_scan_ts || "",
+      landing_ts: o.landing_ts || "",
+      landing_page: HTS.clipParam(o.landing_page || "", 500)
+    };
+    var secure = location.protocol === "https:" ? "; Secure" : "";
+    document.cookie = "hts_chip=" + encodeURIComponent(JSON.stringify(slim)) + "; Path=/; Max-Age=15552000; SameSite=Lax" + secure;
+  } catch (e4) {}
+};
+HTS.chipUserProperties = function (attr) {
+  var a = attr || HTS.chipAttribution();
+  if (!a) return null;
+  var props = {};
+  if (a.slug) props.person_slug = HTS.clipParam(a.slug, 36);
+  if (a.first_scan_ts) props.first_scan_ts = HTS.clipParam(a.first_scan_ts, 36);
+  if (a.source) props.chip_source = HTS.clipParam(a.source, 36);
+  if (a.medium) props.chip_medium = HTS.clipParam(a.medium, 36);
+  if (a.campaign) props.chip_campaign = HTS.clipParam(a.campaign, 36);
+  return Object.keys(props).length ? props : null;
+};
+/* Put user properties ahead of the queued page_view when gtag.js has not
+   drained dataLayer yet. After it has, set them for later events. */
+HTS.queueChipUserProperties = function (attr) {
+  var props = HTS.chipUserProperties(attr);
+  if (!props || typeof window.gtag !== "function") return;
+  var dl = window.dataLayer = window.dataLayer || [];
+  if (dl.push !== Array.prototype.push) {
+    window.gtag("set", "user_properties", props);
+    return;
+  }
+  var args = ["set", "user_properties", props];
+  var idx = -1;
+  for (var i = 0; i < dl.length; i++) {
+    if (dl[i] && dl[i][0] === "config") { idx = i; break; }
+  }
+  if (idx === -1) dl.push(args);
+  else dl.splice(idx, 0, args);
+};
+HTS.chipContext = function () {
+  var width = window.innerWidth || (screen && screen.width) || 0;
+  var hint = "desktop";
+  if (width && width < 768) hint = "mobile";
+  else if (width && width < 1024) hint = "tablet";
+  var platform = "";
+  var mobile = hint === "mobile" ? "1" : "0";
+  try {
+    var ua = navigator.userAgentData;
+    if (ua) {
+      if (ua.platform) platform = HTS.clipParam(ua.platform, 40);
+      if (typeof ua.mobile === "boolean") mobile = ua.mobile ? "1" : "0";
+    }
+  } catch (e) {}
+  if (!platform) {
+    var u = navigator.userAgent || "";
+    if (/Android/i.test(u)) platform = "Android";
+    else if (/iPhone|iPad/i.test(u)) platform = "iOS";
+    else if (/Mac OS X/i.test(u)) platform = "macOS";
+    else if (/Windows/i.test(u)) platform = "Windows";
+    else if (/CrOS/i.test(u)) platform = "ChromeOS";
+    else if (/Linux/i.test(u)) platform = "Linux";
+    else platform = "other";
+  }
+  var tz = "";
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e2) {}
+  var sw = (screen && screen.width) || window.innerWidth || 0;
+  var sh = (screen && screen.height) || window.innerHeight || 0;
+  return {
+    device_hint: hint,
+    ua_platform: platform,
+    ua_mobile: mobile,
+    screen_size: sw && sh ? (sw + "x" + sh) : "",
+    browser_lang: HTS.clipParam(navigator.language || "", 40),
+    timezone: HTS.clipParam(tz, 60),
+    chip_referrer: HTS.clipParam(document.referrer || "", 100)
+  };
+};
 HTS.noteChipArrival = function () {
   try {
     if (!HTS.isChipScan()) return;
-    if (sessionStorage.getItem(HTS.chipKey) !== "chip") sessionStorage.setItem(HTS.chipKey, "chip");
-    htsEvent("chip_scan", { source: "chip", medium: "qr", campaign: "poker-chip" });
-  } catch (e) {}
+    var prev = null;
+    try { prev = HTS.parseChipStore(localStorage.getItem(HTS.chipStoreKey)); } catch (e) {}
+    if (!prev) prev = HTS.readChipCookie();
+    var now = new Date().toISOString();
+    var read = HTS.utmFromSearch(location.search || "");
+    var slugKey = read.utm.content || "(generic)";
+    var counts = (prev && prev.counts && typeof prev.counts === "object") ? prev.counts : {};
+    counts[slugKey] = (parseInt(counts[slugKey], 10) || 0) + 1;
+    var repeat = !!(prev && prev.first_scan_ts);
+    /* A generic rescan must not wipe a person already stored on this browser. */
+    var keepPerson = !read.utm.content && !!(prev && prev.slug);
+    var landing = HTS.clipParam(location.pathname + location.search, 500);
+    var stored = {
+      v: 1,
+      slug: keepPerson ? prev.slug : (read.utm.content || ""),
+      source: keepPerson ? (prev.source || "") : (read.utm.source || ""),
+      medium: keepPerson ? (prev.medium || "") : (read.utm.medium || ""),
+      campaign: keepPerson ? (prev.campaign || "") : (read.utm.campaign || ""),
+      content: keepPerson ? (prev.content || prev.slug || "") : (read.utm.content || ""),
+      term: keepPerson ? (prev.term || "") : (read.utm.term || ""),
+      s: read.s || (prev && prev.s) || "",
+      first_scan_ts: (prev && prev.first_scan_ts) || now,
+      landing_ts: now,
+      landing_page: keepPerson && prev.landing_page ? prev.landing_page : landing,
+      counts: counts
+    };
+    HTS.writeChipStore(stored);
+    HTS.queueChipUserProperties();
+    var ctx = HTS.chipContext();
+    var params = {
+      chip_source: read.utm.source || "",
+      chip_medium: read.utm.medium || "",
+      chip_campaign: read.utm.campaign || "",
+      chip_s: read.s || "",
+      landing_ts: now,
+      first_scan_ts: stored.first_scan_ts,
+      chip_landing: HTS.clipParam(landing, 100),
+      chip_visit: repeat ? "repeat" : "first",
+      scan_count: String(counts[slugKey]),
+      device_hint: ctx.device_hint,
+      ua_platform: ctx.ua_platform,
+      ua_mobile: ctx.ua_mobile,
+      screen_size: ctx.screen_size,
+      browser_lang: ctx.browser_lang,
+      timezone: ctx.timezone
+    };
+    if (read.utm.content) params.person_slug = read.utm.content;
+    else if (stored.slug) params.person_slug = stored.slug;
+    if (read.utm.term) params.chip_term = read.utm.term;
+    if (ctx.chip_referrer) params.chip_referrer = ctx.chip_referrer;
+    Object.keys(params).forEach(function (k) {
+      if (params[k] === "" || params[k] == null) delete params[k];
+    });
+    htsEvent("chip_scan", params);
+  } catch (e3) {}
+};
+HTS.chipEventTags = function () {
+  var a = HTS.chipAttribution();
+  if (!a) return {};
+  var tags = {};
+  if (a.slug) tags.person_slug = HTS.clipParam(a.slug, 100);
+  if (a.source) tags.chip_source = HTS.clipParam(a.source, 100);
+  if (a.medium) tags.chip_medium = HTS.clipParam(a.medium, 100);
+  if (a.campaign) tags.chip_campaign = HTS.clipParam(a.campaign, 100);
+  return tags;
+};
+HTS.withChipTags = function (params) {
+  var tags = HTS.chipEventTags();
+  var out = {};
+  var k;
+  for (k in (params || {})) out[k] = params[k];
+  for (k in tags) out[k] = tags[k];
+  return out;
 };
 HTS.isChipVisit = function () {
   try {
-    var src = new URLSearchParams(location.search || "").get("utm_source") || "";
-    if (src.toLowerCase() === "chip") return true;
-    return sessionStorage.getItem(HTS.chipKey) === "chip";
+    var q = new URLSearchParams(location.search || "");
+    if ((q.get("utm_source") || "").toLowerCase() === "chip") return true;
+    if ((q.get("s") || "").toLowerCase() === "qr") return true;
+    if (sessionStorage.getItem(HTS.chipKey) === "chip") return true;
+    return !!HTS.chipAttribution();
   } catch (e) { return false; }
 };
+/* On a per-person scan, chip.html already queued the URL slug before
+   page_view. Don't put an older stored slug in front of that hit. */
+if (!(HTS.isChipScan() && HTS.utmFromSearch(location.search || "").utm.content)) HTS.queueChipUserProperties();
+HTS.CHIP_ATTR_FIELDS = [
+  ["person_slug", "slug"],
+  ["utm_source", "source"],
+  ["utm_medium", "medium"],
+  ["utm_campaign", "campaign"],
+  ["utm_content", "content"],
+  ["utm_term", "term"],
+  ["first_scan_ts", "first_scan_ts"],
+  ["landing_page", "landing_page"]
+];
 HTS.syncChipField = function () {
   var wrap = document.querySelector("[data-chip-field]");
   var input = document.getElementById("reg-chip");
@@ -138,8 +404,62 @@ HTS.syncChipField = function () {
   if (on) input.setAttribute("name", "chip_where");
   else input.removeAttribute("name");
 };
+/* Hidden fields on signup and demo forms. Names are set only after a chip
+   scan, so a normal visit does not add empty columns to the sheet. */
+HTS.fillAttributionFields = function (root) {
+  var attr = HTS.chipAttribution();
+  var forms = [];
+  if (root && root.tagName && root.tagName.toLowerCase() === "form") forms = [root];
+  else {
+    var scope = root && root.querySelectorAll ? root : document;
+    forms = scope.querySelectorAll("form[data-hts], form#demo-heard");
+  }
+  Array.prototype.forEach.call(forms, function (form) {
+    HTS.CHIP_ATTR_FIELDS.forEach(function (pair) {
+      var name = pair[0];
+      var input = form.querySelector('input[data-chip-attr="' + name + '"]');
+      if (!input) {
+        input = document.createElement("input");
+        input.type = "hidden";
+        input.setAttribute("data-chip-attr", name);
+        form.appendChild(input);
+      }
+      input.value = attr ? String(attr[pair[1]] || "") : "";
+      if (attr) input.name = name;
+      else input.removeAttribute("name");
+    });
+  });
+};
+HTS.chipPersonNote = function (a) {
+  return "chip-person: slug=" + (a.slug || "")
+    + "; source=" + (a.source || "")
+    + "; medium=" + (a.medium || "")
+    + "; campaign=" + (a.campaign || "")
+    + "; content=" + (a.content || "")
+    + "; term=" + (a.term || "")
+    + "; first_scan=" + (a.first_scan_ts || "")
+    + "; landing=" + (a.landing_page || "");
+};
+/* The sheet script may ignore keys it does not already have a column for.
+   The same line is appended to the message so the slug is still in the row. */
+HTS.applyChipAttribution = function (data) {
+  var a = HTS.chipAttribution();
+  if (!data || !a) return;
+  HTS.CHIP_ATTR_FIELDS.forEach(function (pair) {
+    data[pair[0]] = String(a[pair[1]] || "");
+  });
+  var note = HTS.chipPersonNote(a);
+  var key = Object.prototype.hasOwnProperty.call(data, "conversation") ? "conversation"
+    : (Object.prototype.hasOwnProperty.call(data, "message") ? "message"
+    : (Object.prototype.hasOwnProperty.call(data, "conversations") ? "conversations" : ""));
+  if (!key) return;
+  var cur = String(data[key] || "").trim();
+  if (cur.indexOf("chip-person:") === -1) data[key] = cur ? cur + "\n" + note : note;
+};
 /* Known Apps Script columns may drop new keys. source and chip_where go in
-   the payload either way, and the same note is appended to conversation. */
+   the payload either way, and the same note is appended to conversation.
+   Match the whole line. A longer line that merely contains "[chip]" is not
+   this note. */
 HTS.applyChipRegistration = function (data) {
   if (!data || data._subject !== "Open Lab registration" || !HTS.isChipVisit()) return;
   var where = String(data.chip_where || "").trim();
@@ -147,7 +467,8 @@ HTS.applyChipRegistration = function (data) {
   data.chip_where = where;
   var note = where ? "[chip] got it at: " + where : "[chip]";
   var conv = String(data.conversation || "").trim();
-  if (conv.indexOf(note) === -1) data.conversation = conv ? conv + "\n" + note : note;
+  var seen = conv.split("\n").some(function (line) { return line.trim() === note; });
+  if (!seen) data.conversation = conv ? conv + "\n" + note : note;
 };
 /* Optional "How did you hear about us?" on the demo page and the Open Lab
    form. GA4 params are capped, so the event gets a short copy. The sheet
@@ -184,12 +505,14 @@ HTS.passDemoHeard = function (pagePath, heard) {
     message: "[heard about] " + h
   };
   if (HTS.isChipVisit()) data.source = "chip";
+  if (typeof HTS.applyChipAttribution === "function") HTS.applyChipAttribution(data);
   fetch(HTS.sheetHook, { method: "POST", mode: "no-cors", body: new URLSearchParams(data) }).catch(function () {});
 };
 
 /* ---------------- forms (Formspree, or email fallback) ---------------- */
 HTS.sendForm = function (form, extra) {
   if (typeof HTS.syncChipField === "function") HTS.syncChipField();
+  if (typeof HTS.fillAttributionFields === "function") HTS.fillAttributionFields(form);
   var status = form.querySelector(".form-status");
   var data = {};
   Array.prototype.forEach.call(form.elements, function (f) {
@@ -199,6 +522,7 @@ HTS.sendForm = function (form, extra) {
     data[f.name] = f.value.trim();
   });
   for (var k in (extra || {})) data[k] = extra[k];
+  if (typeof HTS.applyChipAttribution === "function") HTS.applyChipAttribution(data);
   if (typeof HTS.applyChipRegistration === "function") HTS.applyChipRegistration(data);
   if (typeof HTS.noteHeardAbout === "function") HTS.noteHeardAbout(data);
   if (!HTS.formspree && !HTS.sheetHook) {
@@ -225,7 +549,7 @@ HTS.sendForm = function (form, extra) {
       if (HTS.isChipVisit()) seat.source = "chip";
       var heardSeat = HTS.clipHeard(data.heard_about);
       if (heardSeat) seat.heard_about = heardSeat;
-      htsEvent("seat_saved", seat);
+      htsEvent("seat_saved", HTS.withChipTags(seat));
     }
     /* Demo request: validation already passed in checkForm, and this is the
        same accepted send as seat_saved. A "Book a demo" click stays cta_click.
@@ -576,6 +900,7 @@ document.addEventListener("DOMContentLoaded", function () {
       '<button type="button" class="reg-x" aria-label="Close">×</button>' +
       '<p class="eyebrow">Save a seat · free</p><h3 class="reg-h">Open Lab</h3><p class="reg-when" data-reg-when></p>' +
       '<input type="hidden" name="_subject" value="Open Lab registration"><input type="hidden" name="session" data-reg-session>' +
+      '<input type="hidden" data-chip-attr="person_slug"><input type="hidden" data-chip-attr="utm_source"><input type="hidden" data-chip-attr="utm_medium"><input type="hidden" data-chip-attr="utm_campaign"><input type="hidden" data-chip-attr="utm_content"><input type="hidden" data-chip-attr="utm_term"><input type="hidden" data-chip-attr="first_scan_ts"><input type="hidden" data-chip-attr="landing_page">' +
       '<div class="row"><div class="field"><label for="reg-name">Name</label><input id="reg-name" name="name" autocomplete="name" required></div>' +
       '<div class="field"><label for="reg-email">Work email</label><input id="reg-email" name="email" type="email" autocomplete="email" required></div></div>' +
       '<div class="row"><div class="field"><label for="reg-co">Company</label><input id="reg-co" name="company" autocomplete="organization"></div>' +
@@ -594,6 +919,7 @@ document.addEventListener("DOMContentLoaded", function () {
     }
     function openRegister(sess) {
       HTS.syncChipField();
+      if (HTS.fillAttributionFields) HTS.fillAttributionFields(dlg);
       dlg.querySelector("[data-reg-when]").textContent = sess || "";
       dlg.querySelector("[data-reg-session]").value = sess || "";
       var st = dlg.querySelector(".form-status"); st.textContent = ""; st.className = "form-status";
@@ -632,6 +958,7 @@ document.addEventListener("DOMContentLoaded", function () {
       HTS.sendForm(f, typeof f.htsExtra === "function" ? f.htsExtra() : null);
     });
   });
+  if (HTS.fillAttributionFields) HTS.fillAttributionFields(document);
 });
 
 /* rev 23: Kickoff request prefill + share */
@@ -957,7 +1284,7 @@ function htsDemoRequest(pagePath, heard) {
   if (HTS.isChipVisit()) params.source = "chip";
   var heardAbout = HTS.clipHeard(heard);
   if (heardAbout) params.heard_about = heardAbout;
-  htsEvent("demo_request", params);
+  htsEvent("demo_request", HTS.withChipTags(params));
 }
 /* The Book form on demo.html is Google's appointment schedule inside the
    embed. Validation and the Book button stay in that frame, so a click on
@@ -1007,15 +1334,15 @@ function htsCalendarBookingConfirmed(data) {
       var el = e.target && e.target.closest && e.target.closest("a, button");
       if (!el) return;
       if (el.hasAttribute("data-cta-label")) {
-        htsEvent("cta_click", {
+        htsEvent("cta_click", HTS.withChipTags({
           label: el.getAttribute("data-cta-label"),
           location: el.getAttribute("data-cta-location") || locationOf(el)
-        });
+        }));
         return;
       }
       var label = labelOf(el);
       if (!el.hasAttribute("data-demo") && !named.test(label)) return;
-      htsEvent("cta_click", { label: label, location: locationOf(el) });
+      htsEvent("cta_click", HTS.withChipTags({ label: label, location: locationOf(el) }));
     } catch (err) {}
   });
 })();

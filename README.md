@@ -53,4 +53,64 @@ One form handles all five site forms (Open Lab registration, contact, the pricin
 
 ## Browser caching
 
-Pages load `assets/site.css?v=N` and `assets/site.js?v=N`. After changing either file, raise `N` in all four pages (index, demo, custom, next) so returning visitors get the new version instead of a stale copy.
+Pages load `assets/site.css?v=N` and `assets/site.js?v=N`. After changing either file, raise `N` on every page that loads it so returning visitors get the new version instead of a stale copy. `site.js` is currently `?v=62`.
+
+## Poker chip QR codes
+
+Each handwritten note uses a per-person link:
+
+`https://harknesstraining.com/chip?s=qr&utm_source=chip&utm_medium=handwritten&utm_campaign=chip_jan27&utm_content=<person-slug>`
+
+The chip itself uses `https://harknesstraining.com/chip?s=qr`.
+
+Incoming `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, and `utm_term` are sent to GA4 as-is. The old defaults (source `chip`, medium `qr`, campaign `poker-chip`) are used only when the link has none of those parameters. That is the generic chip QR.
+
+A scan is stored in `localStorage` (`hts_chip`), `sessionStorage`, and a first-party cookie named `hts_chip` (180 days, `SameSite=Lax`, `Secure` on https). Later pages and later visits keep the person slug. A generic rescan does not erase a slug this browser already has. The raw user agent is not stored or sent. There is no fingerprinting library and no tracker besides the existing GA4 tag (`G-5YFXNQWRPW`).
+
+Signup and demo forms (Open Lab, demo, custom, contact, estimate, after Open Lab) get hidden fields when a chip scan is on file: `person_slug`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term`, `first_scan_ts`, `landing_page`. The same facts are appended as a `chip-person:` line on the message, because the Apps Script may drop keys it does not already have a column for. To give them their own columns on the HTS Website Submissions sheet, add those eight field names. `source` and `chip_where` are unchanged.
+
+`chip_scan` describes the scan. `cta_click`, `seat_saved`, and `demo_request` include `person_slug` (and `chip_source`, `chip_medium`, `chip_campaign`) when a slug is on file. `seat_saved` and `demo_request` still send `source=chip` as they did before.
+
+### GA4 custom dimensions to create
+
+Property `properties/562003988` (harknesstraining.com), measurement ID `G-5YFXNQWRPW`.
+
+In Admin → Custom definitions → Custom dimensions → Create, add one row per line below. Scope is Event or User. The parameter name must match exactly, including on the user-scoped rows (those are user properties, not event params). The same parameter name at both scopes is two definitions. Display names are unique in the property. This is 18 event-scoped dimensions (limit 50) and 5 user-scoped dimensions (limit 25).
+
+Custom dimensions do not backfill. Hits from before you create them still have the parameters, but standard reports only show the dimension from creation onward.
+
+Do not register `source`, `medium`, `campaign`, `content`, or `term`. GA4 already treats those as campaign attribution. Session source, session medium, session campaign, manual ad content, and manual term come from the page URL. Device category, language, screen resolution, and page referrer are already built in. The event params below are the scan snapshot and still need to be registered if you want them as dimensions.
+
+Event parameter values are cut to 100 characters. User property values are cut to 36 characters. `chip_landing` is the path and query, cut to 100 characters. The form's `landing_page` keeps up to 500 characters.
+
+`person_slug` on `chip_scan` is `utm_content` when the link has one. If this scan has no content and this browser already saved a slug, the event uses that saved slug. `chip_source`, `chip_medium`, and `chip_campaign` always describe this scan (incoming UTMs, or the generic defaults).
+
+| Parameter name | Display name | Scope | Description |
+| --- | --- | --- | --- |
+| person_slug | Person slug | Event | Handwritten-note slug from utm_content on this chip scan. |
+| chip_source | Chip source | Event | Source for this scan. Incoming utm_source, or chip when the QR has no UTMs. |
+| chip_medium | Chip medium | Event | Medium for this scan. Incoming utm_medium, or qr when the QR has no UTMs. |
+| chip_campaign | Chip campaign | Event | Campaign for this scan. Incoming utm_campaign, or poker-chip when the QR has no UTMs. |
+| chip_term | Chip term | Event | Incoming utm_term on this scan. Blank when the link has no term. |
+| chip_s | Chip s param | Event | The s query parameter on the chip landing. Printed chips use qr. |
+| chip_visit | Chip visit | Event | first if this browser has never scanned a chip; otherwise repeat. |
+| scan_count | Scan count | Event | Times this browser has scanned this slug, including this scan. Generic key is (generic). |
+| first_scan_ts | First scan time | Event | ISO-8601 UTC time of this browser's first chip scan. |
+| landing_ts | Landing time | Event | ISO-8601 UTC time of this scan. |
+| chip_landing | Chip landing | Event | Path and query of this chip landing, cut to 100 characters. |
+| timezone | Timezone | Event | IANA time zone from the browser at scan time. |
+| screen_size | Screen size | Event | Screen width x height in pixels at scan time. |
+| device_hint | Device hint | Event | Coarse viewport category: mobile, tablet, or desktop. |
+| ua_platform | Platform hint | Event | Coarse platform from userAgentData, or a short fallback. Not the raw user agent. |
+| ua_mobile | Mobile hint | Event | 1 when userAgentData reports mobile, otherwise 0. |
+| browser_lang | Browser language | Event | navigator.language at scan time, such as en-US. |
+| chip_referrer | Chip referrer | Event | document.referrer at scan time, cut to 100 characters. Blank on a direct scan. |
+| person_slug | Person slug (user) | User | Last non-empty note slug saved for this browser. GA4 keeps 36 characters. |
+| first_scan_ts | First scan time (user) | User | ISO-8601 UTC time of this browser's first chip scan. |
+| chip_source | Chip source (user) | User | Source saved with the current person slug. chip when only a generic QR was scanned. |
+| chip_medium | Chip medium (user) | User | Medium saved with the current person slug. qr when only a generic QR was scanned. |
+| chip_campaign | Chip campaign (user) | User | Campaign saved with the current slug. poker-chip when only a generic QR was scanned. |
+
+`scan_count` is a number sent as a string so it can be a dimension. To sum it, also create an event-scoped custom metric with parameter name `scan_count` and unit Standard. That metric is optional. The rows above are the dimensions.
+
+Admin API: `properties/562003988`. Scope enum is `EVENT` or `USER`. Parameter name, display name, and description are the three columns.
