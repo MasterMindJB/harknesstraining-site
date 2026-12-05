@@ -10,27 +10,57 @@
   window.dataLayer = window.dataLayer || [];
   function gtag(){dataLayer.push(arguments);}
   gtag('js', new Date());
-  /* A poker-chip scan is ?s=qr or utm_source=chip. These fields have to be
-     on this config call: it is what sends page_view. */
+  /* A poker-chip scan is ?s=qr or utm_source=chip. page_view is this config
+     call, so the campaign fields have to be on it.
+     Incoming utm_source, utm_medium, utm_campaign, utm_content, and utm_term
+     are copied through unchanged. Defaults (source chip, medium qr, campaign
+     poker-chip) apply only when the link has none of those, which is the
+     generic chip QR. A link that has some UTMs keeps only those values.
+     The chip_scan event and the saved slug live in assets/site.js.
+     Custom dimensions to create in GA4 are listed in README.md. */
   (function () {
+    var id = 'G-5YFXNQWRPW';
     try {
       var q = new URLSearchParams(location.search);
       var scan = (q.get("s") || "").toLowerCase() === "qr" || (q.get("utm_source") || "").toLowerCase() === "chip";
-      if (scan) {
+      if (!scan) {
+        gtag('config', id);
+        return;
+      }
+      var keys = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"];
+      var incoming = {};
+      var any = false;
+      keys.forEach(function (k) {
+        var v = (q.get(k) || "").replace(/\s+/g, " ").trim();
+        if (v) { incoming[k] = v; any = true; }
+      });
+      var cfg;
+      if (!any) {
         var u = new URL(location.href);
         u.searchParams.set("utm_source", "chip");
         u.searchParams.set("utm_medium", "qr");
         u.searchParams.set("utm_campaign", "poker-chip");
-        gtag('config', 'G-5YFXNQWRPW', {
+        cfg = {
+          page_location: u.href,
+          page_referrer: document.referrer,
           campaign_source: 'chip',
           campaign_medium: 'qr',
-          campaign_name: 'poker-chip',
-          page_location: u.href
-        });
-        return;
+          campaign_name: 'poker-chip'
+        };
+      } else {
+        cfg = { page_location: location.href, page_referrer: document.referrer };
+        if (incoming.utm_source) cfg.campaign_source = incoming.utm_source;
+        if (incoming.utm_medium) cfg.campaign_medium = incoming.utm_medium;
+        if (incoming.utm_campaign) cfg.campaign_name = incoming.utm_campaign;
+        if (incoming.utm_content) cfg.campaign_content = incoming.utm_content;
+        if (incoming.utm_term) cfg.campaign_term = incoming.utm_term;
+        var slug = incoming.utm_content ? incoming.utm_content.slice(0, 36) : "";
+        if (slug) gtag('set', 'user_properties', { person_slug: slug });
       }
-    } catch (e) {}
-    gtag('config', 'G-5YFXNQWRPW');
+      gtag('config', id, cfg);
+    } catch (e) {
+      gtag('config', id);
+    }
   })();
 </script>
 <title>Practice before it gets real. | Harkness</title>
@@ -58,7 +88,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="assets/site.css?v=72">
 <link rel="prefetch" href="open-lab.html">
-<script src="assets/site.js?v=61"></script>
+<script src="assets/site.js?v=62"></script>
 <style>
 body[data-chip-page]{min-height:100vh;display:flex;flex-direction:column}
 body[data-chip-page] main{flex:1;display:flex;flex-direction:column}
