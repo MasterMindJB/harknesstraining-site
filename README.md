@@ -53,7 +53,7 @@ One form handles all five site forms (Open Lab registration, contact, the pricin
 
 ## Browser caching
 
-Pages load `assets/site.css?v=N` and `assets/site.js?v=N`. After changing either file, raise `N` on every page that loads it so returning visitors get the new version instead of a stale copy. `site.js` is currently `?v=62`.
+Pages load `assets/site.css?v=N` and `assets/site.js?v=N`. After changing either file, raise `N` on every page that loads it so returning visitors get the new version instead of a stale copy. `site.js` is currently `?v=63`.
 
 ## Poker chip QR codes
 

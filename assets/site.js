@@ -38,17 +38,17 @@ var HTS = {
     first: "2026-10-29",        // a Thursday
     everyWeeks: 3,
     show: 4,                    // how many upcoming dates to list
-    skip: ["2026-12-31"],       // dates to drop (holiday week)
+    skip: ["2026-12-10", "2026-12-31"], // Dec 10 cancelled; Dec 31 is the holiday week
     online:   { label: "Online",    time: "12:00–1:30 PM PT", where: "Link sent after registration" },
     inPerson: { label: "In person", time: "6:00–7:30 PM PT",  where: "El Segundo · details sent after registration" },
     // In person: the first Open Lab of each month, starting from this date.
     // Every other Open Lab is online only.
     inPersonFrom: "2026-12-01",
     // One-off moves, scheduled date -> new date. The 3-week cadence carries on unchanged.
-    // January's Open Lab moved up from Jan 21 to Jan 7, 2027 (decided Oct 30, 2026).
-    move: { "2027-01-21": "2027-01-07" },
+    move: {},
     // Dates that are online only, even if they'd be the month's in-person session.
-    onlineOnly: ["2027-01-07"]
+    // January 2027 stays on Thursday, Jan 21, and is online only.
+    onlineOnly: ["2027-01-21"]
   }
 };
 
