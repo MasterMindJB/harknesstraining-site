@@ -114,9 +114,14 @@ class Cdp {
     this.ws = ws;
     this.next = 0;
     this.pending = new Map();
+    this.events = [];
     ws.addEventListener("message", (ev) => {
       const msg = JSON.parse(ev.data);
-      if (!msg.id || !this.pending.has(msg.id)) return;
+      if (!msg.id) {
+        this.events.push(msg);
+        return;
+      }
+      if (!this.pending.has(msg.id)) return;
       const { resolve, reject } = this.pending.get(msg.id);
       this.pending.delete(msg.id);
       if (msg.error) reject(new Error(JSON.stringify(msg.error)));
@@ -135,13 +140,32 @@ class Cdp {
 }
 
 const FETCH_STUB = `
-window.__posts = [];
-window.fetch = function (url, opts) {
-  var body = "";
-  try { body = opts && opts.body && opts.body.toString ? opts.body.toString() : ""; } catch (e) {}
-  window.__posts.push({ url: String(url), body: body, mode: opts && opts.mode || "" });
-  return Promise.resolve({ ok: true });
-};
+(function () {
+  var origBeacon = navigator.sendBeacon && navigator.sendBeacon.bind(navigator);
+  window.__posts = [];
+  window.__collects = [];
+  function remember(url, body, mode) {
+    var rec = { url: String(url || ""), body: String(body || ""), mode: mode || "" };
+    var analytics = /google-analytics|googletagmanager|analytics\\.google|doubleclick|\\/g\\/collect|\\/collect\\?/.test(rec.url);
+    (analytics ? window.__collects : window.__posts).push(rec);
+  }
+  window.fetch = function (input, opts) {
+    var url = "";
+    try { url = typeof input === "string" ? input : (input && input.url) || String(input); } catch (e) { url = String(input); }
+    var body = "";
+    try { if (opts && opts.body && opts.body.toString) body = opts.body.toString(); } catch (e2) {}
+    remember(url, body, opts && opts.mode || "");
+    return Promise.resolve({ ok: true });
+  };
+  if (origBeacon) {
+    navigator.sendBeacon = function (url, data) {
+      var body = "";
+      try { body = data && data.toString ? data.toString() : ""; } catch (e) {}
+      remember(url, body, "beacon");
+      return true;
+    };
+  }
+})();
 `;
 
 async function launchChrome() {
@@ -185,14 +209,68 @@ async function launchChrome() {
   };
 }
 
-async function openPage(cdp, url) {
+async function openPage(cdp, url, opts) {
   const { browserContextId } = await cdp.send("Target.createBrowserContext");
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank", browserContextId });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   await cdp.send("Page.enable", {}, sessionId);
+  if (opts && opts.network) await cdp.send("Network.enable", {}, sessionId);
   await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: FETCH_STUB }, sessionId);
   await cdp.send("Page.navigate", { url }, sessionId);
   return { sessionId, browserContextId };
+}
+
+function collectHits(cdp, sessionId) {
+  return cdp.events.filter((msg) => {
+    if (msg.method !== "Network.requestWillBeSent") return false;
+    if (sessionId && msg.sessionId && msg.sessionId !== sessionId) return false;
+    const url = (msg.params && msg.params.request && msg.params.request.url) || "";
+    return url.includes("/g/collect") || url.includes("/collect?");
+  }).map((msg) => {
+    const req = msg.params.request;
+    return { url: req.url, post: req.postData || "", requestId: msg.params.requestId, sessionId: msg.sessionId };
+  });
+}
+
+async function enrichCollectPosts(cdp, sessionId) {
+  for (const msg of cdp.events) {
+    if (msg.method !== "Network.requestWillBeSent") continue;
+    if (sessionId && msg.sessionId && msg.sessionId !== sessionId) continue;
+    const req = msg.params && msg.params.request;
+    if (!req || req.postData) continue;
+    const url = req.url || "";
+    if (!url.includes("/collect")) continue;
+    try {
+      const out = await cdp.send("Network.getRequestPostData", { requestId: msg.params.requestId }, msg.sessionId);
+      req.postData = out.postData || "";
+    } catch (e) {}
+  }
+}
+
+function hitBlob(hit) {
+  return hit.url + "\n" + (hit.post || "");
+}
+
+async function waitForCollect(cdp, sessionId, pred, ms = 12000) {
+  const start = Date.now();
+  let hits = [];
+  while (Date.now() - start < ms) {
+    await enrichCollectPosts(cdp, sessionId);
+    let pageHits = [];
+    try {
+      pageHits = await evaluate(cdp, sessionId, `(window.__collects || []).map(function (p) { return { url: p.url, post: p.body || "" }; })`) || [];
+    } catch (e) {}
+    hits = collectHits(cdp, sessionId).concat(pageHits);
+    if (hits.length && pred(hits)) return hits;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  const urls = [];
+  for (const msg of cdp.events) {
+    const url = msg.params && msg.params.request && msg.params.request.url;
+    if (!url) continue;
+    if (/google|collect|analytics|gtag|doubleclick/i.test(url)) urls.push(url.slice(0, 180));
+  }
+  throw new Error("collect not seen. hits=" + hits.length + " googleUrls=" + JSON.stringify(urls) + " bodies=" + hits.map((h) => h.url.slice(0, 120)).join(" | "));
 }
 
 async function evaluate(cdp, sessionId, expression) {
@@ -254,6 +332,25 @@ async function layer(cdp, sessionId) {
   return evaluate(cdp, sessionId, LAYER);
 }
 
+function assertScanFields(params, expected) {
+  for (const [key, value] of Object.entries(expected)) assert.equal(params[key], value, key);
+  for (const key of ["source", "medium", "campaign", "content", "term"]) {
+    assert.equal(Object.prototype.hasOwnProperty.call(params, key), false, "reserved " + key);
+  }
+  assert.match(params.first_scan_ts, /^\d{4}-\d{2}-\d{2}T/);
+  assert.match(params.landing_ts, /^\d{4}-\d{2}-\d{2}T/);
+  assert.match(params.screen_size, /^\d+x\d+$/);
+  assert.match(params.device_hint, /^(mobile|tablet|desktop)$/);
+  assert.match(params.ua_mobile, /^[01]$/);
+  assert.equal(typeof params.timezone, "string");
+  assert.ok(params.timezone.length > 0);
+  assert.equal(typeof params.browser_lang, "string");
+  assert.ok(params.browser_lang.length > 0);
+  assert.equal(typeof params.ua_platform, "string");
+  assert.ok(params.ua_platform.length > 0);
+  assert.equal(JSON.stringify(params).includes("Mozilla/"), false);
+}
+
 async function eventsNamed(cdp, sessionId, name) {
   await waitFor(cdp, sessionId, `(function () {
     return Array.prototype.some.call(window.dataLayer || [], function (a) { return a && a[0] === "event" && a[1] === ${JSON.stringify(name)}; });
@@ -280,14 +377,29 @@ test("registration payload includes the chip field and never calls Apps Script",
   assert.match(sent.params.conversation, /telling my VP the date slipped/);
   assert.match(sent.params.conversation, /\[chip\] got it at: the networking table/);
   assert.equal(sent.params._subject, "Open Lab registration");
+  assert.equal(sent.params.utm_source, "chip");
+  assert.equal(sent.params.utm_medium, "offline");
+  assert.equal(sent.params.utm_campaign, "chip-openlab");
+  assert.equal(sent.params.person_slug, "");
+  assert.match(sent.params.conversation, /chip-person: slug=; source=chip; medium=offline; campaign=chip-openlab/);
   const fieldShown = await evaluate(chrome.cdp, chipVisit.sessionId, `document.querySelector("[data-chip-field]").hidden === false && document.querySelector("#reg-chip").name === "chip_where" && document.querySelector("[data-chip-field] label").textContent === "Where did you get your chip?"`);
   assert.equal(fieldShown, true);
   const seatEvents = await eventsNamed(chrome.cdp, chipVisit.sessionId, "seat_saved");
   assert.equal(seatEvents.length, 1);
   assert.equal(seatEvents[0].params.source, "chip");
+  assert.equal(seatEvents[0].params.chip_medium, "offline");
+  assert.equal(seatEvents[0].params.chip_campaign, "chip-openlab");
+  assert.equal(seatEvents[0].params.person_slug, undefined);
   const scanOnUtm = (await layer(chrome.cdp, chipVisit.sessionId)).filter((e) => e.name === "chip_scan");
   assert.equal(scanOnUtm.length, 1);
-  assert.deepEqual(scanOnUtm[0].params, { source: "chip", medium: "qr", campaign: "poker-chip" });
+  assertScanFields(scanOnUtm[0].params, {
+    chip_source: "chip",
+    chip_medium: "offline",
+    chip_campaign: "chip-openlab",
+    chip_visit: "first",
+    scan_count: "1"
+  });
+  assert.equal(scanOnUtm[0].params.person_slug, undefined);
 
   const blank = await evaluate(chrome.cdp, chipVisit.sessionId, `
     window.__posts = [];
@@ -353,7 +465,7 @@ test("registration payload includes the chip field and never calls Apps Script",
     { a: "event", name: "cta_click", params: { label: "chip: book demo", location: "chip" } }
   ]);
 
-  const scanned = await openPage(chrome.cdp, origin + "/chip?s=qr");
+  const scanned = await openPage(chrome.cdp, origin + "/chip?s=qr", { network: true });
   await waitFor(chrome.cdp, scanned.sessionId, `document.querySelector("[data-cta-label='chip: book demo']")`);
   await eventsNamed(chrome.cdp, scanned.sessionId, "chip_scan");
   const scanLayer = await layer(chrome.cdp, scanned.sessionId);
@@ -367,8 +479,39 @@ test("registration payload includes the chip field and never calls Apps Script",
   assert.match(scanConfig.params.page_location, /[?&]utm_source=chip(&|$)/);
   assert.match(scanConfig.params.page_location, /[?&]utm_medium=qr(&|$)/);
   assert.match(scanConfig.params.page_location, /[?&]utm_campaign=poker-chip(&|$)/);
-  assert.deepEqual(scanEvent.params, { source: "chip", medium: "qr", campaign: "poker-chip" });
+  assert.equal(scanConfig.params.campaign_content, undefined);
+  assertScanFields(scanEvent.params, {
+    chip_source: "chip",
+    chip_medium: "qr",
+    chip_campaign: "poker-chip",
+    chip_s: "qr",
+    chip_visit: "first",
+    scan_count: "1"
+  });
+  assert.equal(scanEvent.params.person_slug, undefined);
+  assert.equal(scanEvent.params.landing_ts, scanEvent.params.first_scan_ts);
   assert.equal(await evaluate(chrome.cdp, scanned.sessionId, `sessionStorage.getItem("hts_utm_source")`), "chip");
+  const genericStored = await evaluate(chrome.cdp, scanned.sessionId, `({
+    local: JSON.parse(localStorage.getItem("hts_chip")),
+    cookie: document.cookie.indexOf("hts_chip=") !== -1
+  })`);
+  assert.equal(genericStored.local.slug, "");
+  assert.equal(genericStored.local.medium, "qr");
+  assert.equal(genericStored.local.campaign, "poker-chip");
+  assert.equal(genericStored.local.counts["(generic)"], 1);
+  assert.equal(genericStored.cookie, true);
+  const genericHits = await waitForCollect(chrome.cdp, scanned.sessionId, (hits) => hits.some((hit) => {
+    try { return decodeURIComponent(hit.url + "\n" + hit.post).includes("cm=qr"); }
+    catch (e) { return (hit.url + hit.post).includes("cm=qr"); }
+  }));
+  const genericBlob = genericHits.map((hit) => { try { return decodeURIComponent(hit.url + "\n" + hit.post); } catch (e) { return hit.url; } }).join("\n");
+  assert.match(genericBlob, /utm_medium=qr/);
+  assert.match(genericBlob, /utm_campaign=poker-chip/);
+  assert.match(genericBlob, /cm=qr/);
+  assert.match(genericBlob, /cn=poker-chip/);
+  assert.equal(genericBlob.includes("handwritten"), false);
+  assert.equal(genericBlob.includes("chip_jan27"), false);
+  console.log("CHIP_EVIDENCE generic", { cm: (genericBlob.match(/cm=([^&\s]+)/) || [])[1], cn: (genericBlob.match(/cn=([^&\s]+)/) || [])[1], cs: (genericBlob.match(/cs=([^&\s]+)/) || [])[1] });
 
   await evaluate(chrome.cdp, scanned.sessionId, `document.querySelector("[data-cta-label='chip: book demo']").click()`);
   await waitFor(chrome.cdp, scanned.sessionId, `location.pathname === "/demo.html" && document.querySelector("h1") && document.querySelector("h1").textContent === "Book your demo"`);
@@ -388,10 +531,19 @@ test("registration payload includes the chip field and never calls Apps Script",
   await chrome.cdp.send("Page.navigate", { url: origin + "/open-lab#register" }, scanned.sessionId);
   await waitFor(chrome.cdp, scanned.sessionId, `document.querySelector("dialog.reg") && document.querySelector("dialog.reg").open && document.querySelector("[data-chip-field]").hidden === false`);
   assert.equal((await layer(chrome.cdp, scanned.sessionId)).some((e) => e.name === "chip_scan"), false);
+  const genericFields = await evaluate(chrome.cdp, scanned.sessionId, `Object.fromEntries(Array.prototype.map.call(document.querySelectorAll("dialog.reg input[data-chip-attr]"), function (el) { return [el.name, el.value]; }))`);
+  assert.equal(genericFields.utm_medium, "qr");
+  assert.equal(genericFields.utm_campaign, "poker-chip");
+  assert.equal(genericFields.person_slug, "");
+  assert.match(genericFields.first_scan_ts, /^\d{4}-\d{2}-\d{2}T/);
+  assert.match(genericFields.landing_page, /^\/chip\?s=qr/);
   const hopped = await submitRegistration(chrome.cdp, scanned.sessionId, "passed across the table");
   assert.equal(hopped.params.source, "chip");
   assert.equal(hopped.params.chip_where, "passed across the table");
+  assert.equal(hopped.params.utm_medium, "qr");
+  assert.equal(hopped.params.utm_campaign, "poker-chip");
   assert.match(hopped.params.conversation, /\[chip\] got it at: passed across the table/);
+  assert.match(hopped.params.conversation, /chip-person:/);
   assert.equal(hopped.posts.some((p) => p.url.includes("script.google.com")), false);
   const hoppedSeat = await eventsNamed(chrome.cdp, scanned.sessionId, "seat_saved");
   assert.equal(hoppedSeat.length, 1);
@@ -474,4 +626,154 @@ test("registration payload includes the chip field and never calls Apps Script",
   assert.equal(demoPass.heard_about, "ChatGPT, asked what HTS is");
   assert.equal(demoPass._subject, "Demo booking");
   assert.match(demoPass.message, /\[heard about\] ChatGPT, asked what HTS is/);
+  assert.equal(demoPass.person_slug, undefined);
+
+  const slug = "alan-cherry-divergent";
+  const personPath = "/chip?s=qr&utm_source=chip&utm_medium=handwritten&utm_campaign=chip_jan27&utm_content=" + slug + "&utm_term=note";
+  const person = await openPage(chrome.cdp, origin + personPath, { network: true });
+  await eventsNamed(chrome.cdp, person.sessionId, "chip_scan");
+  const personLayer = await layer(chrome.cdp, person.sessionId);
+  const personConfig = personLayer.find((e) => e.cmd === "config" && e.name === "G-5YFXNQWRPW");
+  const personScan = personLayer.find((e) => e.name === "chip_scan");
+  assert.ok(personConfig && personScan);
+  assert.equal(personConfig.params.campaign_source, "chip");
+  assert.equal(personConfig.params.campaign_medium, "handwritten");
+  assert.equal(personConfig.params.campaign_name, "chip_jan27");
+  assert.equal(personConfig.params.campaign_content, slug);
+  assert.equal(personConfig.params.campaign_term, "note");
+  assert.match(personConfig.params.page_location, /utm_medium=handwritten/);
+  assert.match(personConfig.params.page_location, /utm_campaign=chip_jan27/);
+  assert.match(personConfig.params.page_location, /utm_content=alan-cherry-divergent/);
+  assert.match(personConfig.params.page_location, /utm_term=note/);
+  assert.equal(/utm_medium=qr(?:&|$)/.test(personConfig.params.page_location), false);
+  assert.equal(personConfig.params.page_location.includes("utm_campaign=poker-chip"), false);
+  assertScanFields(personScan.params, {
+    person_slug: slug,
+    chip_source: "chip",
+    chip_medium: "handwritten",
+    chip_campaign: "chip_jan27",
+    chip_term: "note",
+    chip_s: "qr",
+    chip_visit: "first",
+    scan_count: "1"
+  });
+  const firstTs = personScan.params.first_scan_ts;
+  const queued = await evaluate(chrome.cdp, person.sessionId, `Array.prototype.map.call(window.dataLayer, function (a) {
+    return a && a[0];
+  })`);
+  assert.ok(queued.indexOf("set") !== -1 && queued.indexOf("set") < queued.indexOf("config"));
+  const saved = await evaluate(chrome.cdp, person.sessionId, `({
+    local: JSON.parse(localStorage.getItem("hts_chip")),
+    session: JSON.parse(sessionStorage.getItem("hts_chip")),
+    flag: sessionStorage.getItem("hts_utm_source"),
+    cookie: (document.cookie.split("; ").find(function (p) { return p.indexOf("hts_chip=") === 0; }) || "").slice("hts_chip=".length)
+  })`);
+  assert.equal(saved.flag, "chip");
+  assert.equal(saved.local.slug, slug);
+  assert.equal(saved.local.medium, "handwritten");
+  assert.equal(saved.local.campaign, "chip_jan27");
+  assert.equal(saved.local.term, "note");
+  assert.equal(saved.local.counts[slug], 1);
+  assert.equal(saved.session.slug, slug);
+  assert.equal(saved.local.first_scan_ts, firstTs);
+  const cookieAttr = JSON.parse(decodeURIComponent(saved.cookie));
+  assert.equal(cookieAttr.slug, slug);
+  assert.equal(cookieAttr.medium, "handwritten");
+  const personHits = await waitForCollect(chrome.cdp, person.sessionId, (hits) => {
+    const blob = hits.map((hit) => { try { return decodeURIComponent(hit.url + "\n" + hit.post); } catch (e) { return hit.url; } }).join("\n");
+    return blob.includes("cm=handwritten") && blob.includes("ep.person_slug=alan-cherry-divergent");
+  });
+  const personBlob = personHits.map((hit) => { try { return decodeURIComponent(hit.url + "\n" + hit.post); } catch (e) { return hit.url; } }).join("\n");
+  assert.match(personBlob, /utm_medium=handwritten/);
+  assert.match(personBlob, /utm_campaign=chip_jan27/);
+  assert.match(personBlob, /utm_content=alan-cherry-divergent/);
+  assert.match(personBlob, /cm=handwritten/);
+  assert.match(personBlob, /cn=chip_jan27/);
+  assert.match(personBlob, /cc=alan-cherry-divergent/);
+  assert.match(personBlob, /ep\.person_slug=alan-cherry-divergent/);
+  assert.equal(personBlob.includes("utm_campaign=poker-chip"), false);
+  assert.equal(personBlob.includes("cm=qr"), false);
+  console.log("CHIP_EVIDENCE person", {
+    cm: (personBlob.match(/cm=([^&\s]+)/) || [])[1],
+    cn: (personBlob.match(/cn=([^&\s]+)/) || [])[1],
+    cc: (personBlob.match(/cc=([^&\s]+)/) || [])[1],
+    cs: (personBlob.match(/cs=([^&\s]+)/) || [])[1],
+    slug: (personBlob.match(/ep\.person_slug=([^&\s]+)/) || [])[1]
+  });
+
+  const clicks = await evaluate(chrome.cdp, person.sessionId, `
+    document.addEventListener("click", function (e) {
+      var a = e.target.closest && e.target.closest("a");
+      if (a) e.preventDefault();
+    }, true);
+    document.querySelector("[data-cta-label='chip: open lab seat']").click();
+    document.querySelector("[data-cta-label='chip: book demo']").click();
+    Array.prototype.map.call(window.dataLayer, function (args) {
+      return { name: args[1], params: args[2] || null };
+    }).filter(function (e) { return e.name === "cta_click"; });
+  `);
+  assert.equal(clicks.length, 2);
+  assert.equal(clicks[0].params.person_slug, slug);
+  assert.equal(clicks[0].params.chip_medium, "handwritten");
+  assert.equal(clicks[0].params.chip_campaign, "chip_jan27");
+  assert.equal(clicks[0].params.label, "chip: open lab seat");
+  assert.equal(clicks[1].params.person_slug, slug);
+
+  await chrome.cdp.send("Page.navigate", { url: origin + "/open-lab#register" }, person.sessionId);
+  await waitFor(chrome.cdp, person.sessionId, `document.querySelector("dialog.reg") && document.querySelector("dialog.reg").open && document.querySelector("dialog.reg input[name=person_slug]")`);
+  const personFields = await evaluate(chrome.cdp, person.sessionId, `Object.fromEntries(Array.prototype.map.call(document.querySelectorAll("dialog.reg input[data-chip-attr]"), function (el) { return [el.getAttribute("data-chip-attr"), { name: el.name, value: el.value }]; }))`);
+  for (const key of ["person_slug", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "first_scan_ts", "landing_page"]) {
+    assert.equal(personFields[key].name, key, key);
+  }
+  assert.equal(personFields.person_slug.value, slug);
+  assert.equal(personFields.utm_source.value, "chip");
+  assert.equal(personFields.utm_medium.value, "handwritten");
+  assert.equal(personFields.utm_campaign.value, "chip_jan27");
+  assert.equal(personFields.utm_content.value, slug);
+  assert.equal(personFields.utm_term.value, "note");
+  assert.equal(personFields.first_scan_ts.value, firstTs);
+  assert.match(personFields.landing_page.value, /utm_content=alan-cherry-divergent/);
+  const signed = await submitRegistration(chrome.cdp, person.sessionId, "with the note");
+  assert.equal(signed.params.person_slug, slug);
+  assert.equal(signed.params.utm_medium, "handwritten");
+  assert.equal(signed.params.utm_campaign, "chip_jan27");
+  assert.equal(signed.params.utm_content, slug);
+  assert.equal(signed.params.utm_term, "note");
+  assert.equal(signed.params.first_scan_ts, firstTs);
+  assert.match(signed.params.landing_page, /utm_content=alan-cherry-divergent/);
+  assert.match(signed.params.conversation, /chip-person: slug=alan-cherry-divergent/);
+  assert.match(signed.params.conversation, /\[chip\] got it at: with the note/);
+  assert.equal(signed.params.source, "chip");
+  assert.equal(signed.posts.some((p) => p.url.includes("script.google.com")), false);
+  const signedSeat = await eventsNamed(chrome.cdp, person.sessionId, "seat_saved");
+  assert.equal(signedSeat.length, 1);
+  assert.equal(signedSeat[0].params.person_slug, slug);
+  assert.equal(signedSeat[0].params.source, "chip");
+
+  await chrome.cdp.send("Page.navigate", { url: origin + "/demo" }, person.sessionId);
+  await waitFor(chrome.cdp, person.sessionId, `document.querySelector("#demo-heard input[name=person_slug]")`);
+  const demoFields = await evaluate(chrome.cdp, person.sessionId, `Object.fromEntries(Array.prototype.map.call(document.querySelectorAll("#demo-heard input[data-chip-attr]"), function (el) { return [el.name, el.value]; }))`);
+  assert.equal(demoFields.person_slug, slug);
+  assert.equal(demoFields.utm_medium, "handwritten");
+  assert.equal(demoFields.utm_campaign, "chip_jan27");
+  assert.equal(demoFields.first_scan_ts, firstTs);
+
+  await chrome.cdp.send("Page.navigate", { url: origin + "/custom.html" }, person.sessionId);
+  await waitFor(chrome.cdp, person.sessionId, `document.querySelector("form[data-hts] input[name=person_slug]")`);
+  const customSlug = await evaluate(chrome.cdp, person.sessionId, `document.querySelector("form[data-hts] input[name=person_slug]").value`);
+  assert.equal(customSlug, slug);
+
+  await chrome.cdp.send("Page.navigate", { url: origin + personPath }, person.sessionId);
+  await waitFor(chrome.cdp, person.sessionId, `Array.prototype.some.call(window.dataLayer || [], function (a) {
+    return a && a[0] === "event" && a[1] === "chip_scan" && a[2] && a[2].scan_count === "2";
+  })`);
+  const again = (await layer(chrome.cdp, person.sessionId)).filter((e) => e.name === "chip_scan");
+  assert.equal(again.length, 1);
+  assert.equal(again[0].params.chip_visit, "repeat");
+  assert.equal(again[0].params.scan_count, "2");
+  assert.equal(again[0].params.person_slug, slug);
+  assert.equal(again[0].params.chip_medium, "handwritten");
+  assert.equal(again[0].params.first_scan_ts, firstTs);
+  const count = await evaluate(chrome.cdp, person.sessionId, `JSON.parse(localStorage.getItem("hts_chip")).counts[${JSON.stringify(slug)}]`);
+  assert.equal(count, 2);
 });
