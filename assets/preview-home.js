@@ -19,13 +19,13 @@
       var o = HTS.openNight;
       var list = HTS.hasInPerson(d.iso) ? [o.online, o.inPerson] : [o.online];
       var sess = list.map(function (s) {
-        var ext = HTS.luma ? ' target="_blank" rel="noopener"' : "";
         return '<div class="session ' + (s === HTS.openNight.online ? "s-online" : "s-inperson") + '"><span class="fmt">' + s.label + '</span><span class="when">' + s.time + '</span><span class="where">' + s.where + '</span>' +
-          '<a class="btn btn-hot" href="' + HTS.registerLink(d, s) + '"' + ext + ' data-session="' + HTS.fmtDate(d.date, true) + ' · ' + s.label + ' · ' + s.time + '" aria-label="Save a free Open Lab seat, ' + s.label + ', ' + HTS.fmtDate(d.date, true) + '">Save a free Open Lab seat</a></div>';
+          HTS.seatAnchor(d, s, "Save a free Open Lab seat") + "</div>";
       }).join("");
       return '<li class="date' + (i === 0 ? " next" : "") + '"><div class="date-head">' + (i === 0 ? '<span class="date-tag">Next</span>' : "") +
         '<span class="date-day">' + HTS.fmtDate(d.date, true) + '</span><span class="date-sub">Free · 90 minutes</span></div><div class="sessions' + (list.length === 1 ? " one" : "") + '">' + sess + "</div></li>";
     }).join("");
+    if (HTS.mountCalendarLink) HTS.mountCalendarLink(el);
   };
 
   document.addEventListener("DOMContentLoaded", function () {
@@ -37,9 +37,5 @@
           ? '<a class="btn btn-ghost" href="#book">Book a 30-minute demo</a>'
           : '<a class="btn btn-ghost" href="../demo.html">Book a 30-minute demo</a>');
     }
-    var heading = document.querySelector("dialog.reg .reg-h");
-    if (heading) heading.textContent = "Save a free Open Lab seat";
-    var eyebrow = document.querySelector("dialog.reg .eyebrow");
-    if (eyebrow) eyebrow.remove();
   });
 })();

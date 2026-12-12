@@ -4,9 +4,19 @@
    Paste a link between the quotes and save; nothing else to edit.
    ============================================================ */
 var HTS = {
-  // Luma calendar or event page for Open Lab registration.
-  // Empty = "Save a seat" buttons open an email to hello@ instead.
-  luma: "",
+  // Luma calendar. Session buttons use lumaEvents when a date has its own page.
+  // Anything else (a later date, the "see every date" link) uses this calendar.
+  luma: "https://luma.com/harknesstraining",
+
+  // Upcoming Open Lab sessions on Luma. Key is ISO date + "|" + online|inperson.
+  // id is the evt- id Luma's checkout modal requires. url is the public fallback.
+  lumaEvents: {
+    "2027-01-21|online":   { url: "https://luma.com/eqaklyb2", id: "evt-blltQcw13uicC9g" },
+    "2027-02-11|online":   { url: "https://luma.com/f1zqhpht", id: "evt-MWEWhJvisIaKLCG" },
+    "2027-02-11|inperson": { url: "https://luma.com/1b4garxy", id: "evt-VBGwwcnM5o6kC1z" },
+    "2027-03-04|online":   { url: "https://luma.com/stajwwco", id: "evt-NyZ6n1DAP8gfDgC" },
+    "2027-03-04|inperson": { url: "https://luma.com/nfmo0u7p", id: "evt-37xDp4WDfmW2Mdn" }
+  },
 
   // Google Calendar appointment schedule (demo; set to 30 minutes in Google Calendar).
   demoBooking: "https://calendar.app.google/77uHPkoSyX5W1MKw6",
@@ -39,8 +49,8 @@ var HTS = {
     everyWeeks: 3,
     show: 4,                    // how many upcoming dates to list
     skip: ["2026-12-10", "2026-12-31"], // Dec 10 cancelled; Dec 31 is the holiday week
-    online:   { label: "Online",    time: "12:00–1:30 PM PT", where: "Link sent after registration" },
-    inPerson: { label: "In person", time: "6:00–7:30 PM PT",  where: "El Segundo · details sent after registration" },
+    online:   { label: "Online", time: "12:00–1:30 PM PT", where: "Meeting link after you register" },
+    inPerson: { label: "El Segundo, CA", time: "6:00–7:30 PM PT", where: "In person" },
     // In person: the first Open Lab of each month, starting from this date.
     // Every other Open Lab is online only.
     inPersonFrom: "2026-12-01",
@@ -71,12 +81,108 @@ HTS.dates = function (count) {
 HTS.fmtDate = function (d, long) {
   return d.toLocaleDateString("en-US", { weekday: long ? "long" : "short", month: "short", day: "numeric" });
 };
+HTS.sessionKind = function (s) {
+  return s === HTS.openNight.online ? "online" : "inperson";
+};
+HTS.lumaFor = function (d, s) {
+  var key = d.iso + "|" + HTS.sessionKind(s);
+  var ev = (HTS.lumaEvents || {})[key];
+  if (ev && ev.url) return ev;
+  return { url: HTS.luma || "https://luma.com/harknesstraining", id: "" };
+};
 HTS.registerLink = function (d, s) {
-  if (HTS.luma) return HTS.luma;
-  return "#register";
-  var subj = "Open Lab seat: " + HTS.fmtDate(d.date, true) + " (" + s.label.toLowerCase() + ", " + s.time + ")";
-  var body = "Name:\nCompany:\nRole:\nThe conversation I want to practice:\nIs your manager or a leader coming to watch?\n";
-  return "mailto:" + HTS.email + "?subject=" + encodeURIComponent(subj) + "&body=" + encodeURIComponent(body);
+  return HTS.lumaFor(d, s).url;
+};
+HTS.escapeAttr = function (value) {
+  return String(value == null ? "" : value).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+};
+/* Chip scans keep their UTMs on the Luma link itself, so a click that
+   leaves the site (script blocked, open in a new tab) still attributes. */
+HTS.withForwardedUtms = function (url) {
+  var a = HTS.chipAttribution && HTS.chipAttribution();
+  if (!a) return url;
+  var u;
+  try { u = new URL(url); } catch (e) { return url; }
+  [["utm_source", a.source], ["utm_medium", a.medium], ["utm_campaign", a.campaign], ["utm_content", a.content], ["utm_term", a.term]].forEach(function (pair) {
+    if (pair[1] && !u.searchParams.get(pair[0])) u.searchParams.set(pair[0], pair[1]);
+  });
+  return u.toString();
+};
+HTS.seatAnchor = function (d, s, text) {
+  var ev = HTS.lumaFor(d, s);
+  var session = HTS.fmtDate(d.date, true) + " · " + s.label + " · " + s.time;
+  var chip = HTS.chipAttribution && HTS.chipAttribution();
+  var attrs = ' class="btn btn-hot" href="' + HTS.escapeAttr(HTS.withForwardedUtms(ev.url)) + '" target="_blank" rel="noopener"';
+  attrs += ' data-session="' + HTS.escapeAttr(session) + '"';
+  attrs += ' data-session-date="' + HTS.escapeAttr(d.iso) + '"';
+  attrs += ' data-session-format="' + HTS.escapeAttr(s.label) + '"';
+  attrs += ' data-luma-url="' + HTS.escapeAttr(ev.url) + '"';
+  if (ev.id) attrs += ' data-luma-action="checkout" data-luma-event-id="' + HTS.escapeAttr(ev.id) + '"';
+  if (chip && chip.source) attrs += ' data-luma-utm-source="' + HTS.escapeAttr(chip.source) + '"';
+  attrs += ' aria-label="' + HTS.escapeAttr(text + ", " + s.label + ", " + HTS.fmtDate(d.date, true)) + '"';
+  return "<a" + attrs + ">" + text + "</a>";
+};
+HTS.mountCalendarLink = function (el) {
+  if (!el || !el.parentNode || !HTS.luma) return;
+  var next = el.nextElementSibling;
+  if (next && next.classList.contains("luma-cal")) return;
+  var p = document.createElement("p");
+  p.className = "luma-cal";
+  p.innerHTML = '<a href="' + HTS.escapeAttr(HTS.luma) + '" target="_blank" rel="noopener">See every Open Lab date</a>';
+  el.insertAdjacentElement("afterend", p);
+};
+/* Luma's checkout script reads utm_* from the host page URL at click time.
+   A chip visitor often reaches this page without those params still in the
+   address bar (they live in storage). Put them on the URL for the click,
+   then put the address bar back so a refresh is not a second chip scan. */
+HTS.stampLumaSearch = function () {
+  var a = HTS.chipAttribution && HTS.chipAttribution();
+  if (!a) return;
+  var before = location.pathname + location.search + location.hash;
+  var url;
+  try { url = new URL(location.href); } catch (e) { return; }
+  var changed = false;
+  [["utm_source", a.source], ["utm_medium", a.medium], ["utm_campaign", a.campaign], ["utm_content", a.content], ["utm_term", a.term]].forEach(function (pair) {
+    if (!pair[1] || url.searchParams.get(pair[0])) return;
+    url.searchParams.set(pair[0], pair[1]);
+    changed = true;
+  });
+  if (!changed) return;
+  var next = url.pathname + url.search + url.hash;
+  if (next === before) return;
+  try { history.replaceState(null, "", next); } catch (e2) { return; }
+  HTS._lumaRestore = before;
+};
+HTS.restoreLumaSearch = function () {
+  if (!HTS._lumaRestore) return;
+  var back = HTS._lumaRestore;
+  HTS._lumaRestore = "";
+  try { history.replaceState(null, "", back); } catch (e) {}
+};
+HTS.ensureLumaCheckout = function () {
+  function init() {
+    if (window.luma && window.luma.initCheckout) window.luma.initCheckout();
+  }
+  var existing = document.getElementById("luma-checkout");
+  if (existing) { init(); return; }
+  var s = document.createElement("script");
+  s.id = "luma-checkout";
+  s.src = "https://embed.lu.ma/checkout-button.js";
+  s.async = true;
+  s.onload = init;
+  document.head.appendChild(s);
+};
+HTS.fireSeatSaved = function (a) {
+  if (!a) return;
+  var seat = {
+    session: a.getAttribute("data-session") || "",
+    session_date: a.getAttribute("data-session-date") || "",
+    session_format: a.getAttribute("data-session-format") || "",
+    luma_url: a.getAttribute("data-luma-url") || ""
+  };
+  Object.keys(seat).forEach(function (k) { if (!seat[k]) delete seat[k]; });
+  if (HTS.isChipVisit()) seat.source = "chip";
+  htsEvent("seat_saved", HTS.withChipTags(seat));
 };
 /* in person: the first scheduled Open Lab of each month, from inPersonFrom on */
 HTS.hasInPerson = function (iso) {
@@ -95,13 +201,13 @@ HTS.renderSchedule = function (el) {
     var o = HTS.openNight;
     var list = HTS.hasInPerson(d.iso) ? [o.online, o.inPerson] : [o.online];
     var sess = list.map(function (s) {
-      var ext = HTS.luma ? ' target="_blank" rel="noopener"' : "";
       return '<div class="session ' + (s === HTS.openNight.online ? "s-online" : "s-inperson") + '"><span class="fmt">' + s.label + '</span><span class="when">' + s.time + '</span><span class="where">' + s.where + '</span>' +
-        '<a class="btn btn-hot" href="' + HTS.registerLink(d, s) + '"' + ext + ' data-session="' + HTS.fmtDate(d.date, true) + ' · ' + s.label + ' · ' + s.time + '" aria-label="Save a seat, ' + s.label + ', ' + HTS.fmtDate(d.date, true) + '">Save a seat</a></div>';
+        HTS.seatAnchor(d, s, "Save a seat") + "</div>";
     }).join("");
     return '<li class="date' + (i === 0 ? " next" : "") + '"><div class="date-head">' + (i === 0 ? '<span class="date-tag">Next</span>' : "") +
       '<span class="date-day">' + HTS.fmtDate(d.date, false) + '</span></div><div class="sessions' + (list.length === 1 ? " one" : "") + '">' + sess + "</div></li>";
   }).join("");
+  HTS.mountCalendarLink(el);
 };
 
 /* Poker-chip scans. ?s=qr (the QR on the chip) or utm_source=chip counts.
@@ -124,7 +230,10 @@ HTS.renderSchedule = function (el) {
    person_slug, first_scan_ts, chip_source, chip_medium, chip_campaign.
    Do not send source, medium, campaign, content, or term as event params.
    GA4 reads those names as campaign attribution. seat_saved and
-   demo_request still send source=chip, as they did before. */
+   demo_request still send source=chip, as they did before.
+   seat_saved fires when someone clicks a session's Save a seat link
+   (the click that opens Luma). Params: session, session_date,
+   session_format, luma_url, plus chip tags when a scan is on file. */
 HTS.chipKey = "hts_utm_source";
 HTS.chipStoreKey = "hts_chip";
 HTS.CHIP_DEFAULTS = { source: "chip", medium: "qr", campaign: "poker-chip" };
@@ -456,23 +565,9 @@ HTS.applyChipAttribution = function (data) {
   var cur = String(data[key] || "").trim();
   if (cur.indexOf("chip-person:") === -1) data[key] = cur ? cur + "\n" + note : note;
 };
-/* Known Apps Script columns may drop new keys. source and chip_where go in
-   the payload either way, and the same note is appended to conversation.
-   Match the whole line. A longer line that merely contains "[chip]" is not
-   this note. */
-HTS.applyChipRegistration = function (data) {
-  if (!data || data._subject !== "Open Lab registration" || !HTS.isChipVisit()) return;
-  var where = String(data.chip_where || "").trim();
-  data.source = "chip";
-  data.chip_where = where;
-  var note = where ? "[chip] got it at: " + where : "[chip]";
-  var conv = String(data.conversation || "").trim();
-  var seen = conv.split("\n").some(function (line) { return line.trim() === note; });
-  if (!seen) data.conversation = conv ? conv + "\n" + note : note;
-};
-/* Optional "How did you hear about us?" on the demo page and the Open Lab
-   form. GA4 params are capped, so the event gets a short copy. The sheet
-   and the mailto fallback keep the full answer. */
+/* Optional "How did you hear about us?" on the demo page. GA4 params are
+   capped, so the event gets a short copy. The sheet and the mailto fallback
+   keep the full answer. Open Lab asks this on Luma, not on this site. */
 HTS.clipHeard = function (value) {
   var h = String(value || "").replace(/\s+/g, " ").trim();
   if (h.length > 100) h = h.slice(0, 100);
@@ -523,7 +618,6 @@ HTS.sendForm = function (form, extra) {
   });
   for (var k in (extra || {})) data[k] = extra[k];
   if (typeof HTS.applyChipAttribution === "function") HTS.applyChipAttribution(data);
-  if (typeof HTS.applyChipRegistration === "function") HTS.applyChipRegistration(data);
   if (typeof HTS.noteHeardAbout === "function") HTS.noteHeardAbout(data);
   if (!HTS.formspree && !HTS.sheetHook) {
     var lines = Object.keys(data).filter(function (k) { return k.charAt(0) !== "_"; }).map(function (k) { return k + ": " + data[k]; });
@@ -541,19 +635,10 @@ HTS.sendForm = function (form, extra) {
       status.appendChild(nx);
     }
     status.className = "form-status ok";
-    /* Open Lab sign-up is this on-page form, posted to the Google Sheet hook.
-       no-cors cannot read the response, so this is the same moment the page
-       says "You're in". A Luma link or the mailto fallback has no confirmation. */
-    if ((data._subject || "") === "Open Lab registration") {
-      var seat = { session: data.session || "" };
-      if (HTS.isChipVisit()) seat.source = "chip";
-      var heardSeat = HTS.clipHeard(data.heard_about);
-      if (heardSeat) seat.heard_about = heardSeat;
-      htsEvent("seat_saved", HTS.withChipTags(seat));
-    }
-    /* Demo request: validation already passed in checkForm, and this is the
-       same accepted send as seat_saved. A "Book a demo" click stays cta_click.
-       The mailto fallback returns before done(), so it is not a confirmation. */
+    /* Demo request: validation already passed in checkForm. A "Book a demo"
+       click stays cta_click. The mailto fallback returns before done(), so it
+       is not a confirmation. An Open Lab seat is seat_saved on the Luma
+       click, and is not one of these forms. */
     if (htsIsDemoRequest(form, data)) htsDemoRequest(data._page, data.heard_about);
     form.reset();
   }
@@ -598,6 +683,7 @@ document.addEventListener("DOMContentLoaded", function () {
   document.querySelectorAll("[data-email]").forEach(function (e) { e.textContent = HTS.email; });
   document.querySelectorAll("[data-phone]").forEach(function (e) { e.textContent = HTS.phone; });
   document.querySelectorAll("[data-schedule]").forEach(HTS.renderSchedule);
+  if (document.querySelector("[data-luma-event-id], [data-luma-url]")) HTS.ensureLumaCheckout();
   document.querySelectorAll("[data-next-date]").forEach(function (e) {
     var d = HTS.dates(1)[0];
     e.textContent = d ? HTS.fmtDate(d.date, true) : "coming soon";
@@ -870,17 +956,27 @@ document.addEventListener("DOMContentLoaded", function () {
   /* phone bar: the next step stays under the thumb once you scroll past the hero */
   (function () {
     if (document.body && document.body.hasAttribute("data-chip-page")) return;
-    var onEvents = !!document.getElementById("open-lab");
+    var seatHref = "open-lab.html#dates";
+    if (document.getElementById("open-lab")) seatHref = "#open-lab";
+    else if (document.getElementById("dates")) seatHref = "#dates";
     var bar = document.createElement("nav");
     bar.className = "mbar"; bar.setAttribute("aria-label", "Next step");
-    bar.innerHTML = '<a class="btn btn-hot" href="' + (onEvents ? "#open-lab" : "index.html#open-lab") + '">Save a seat</a>' +
+    bar.innerHTML = '<a class="btn btn-hot" href="' + seatHref + '">Save a seat</a>' +
                     (document.getElementById("book") ? '<a class="btn btn-blue" href="#book">Pick a time</a>' : '<a class="btn btn-blue" href="demo.html">Book a demo</a>');
     document.body.appendChild(bar);
+    function scheduleInView() {
+      var sched = document.getElementById("dates") || document.querySelector("[data-schedule]");
+      if (!sched) return false;
+      var box = sched.closest("section") || sched;
+      var r = box.getBoundingClientRect();
+      return r.top < window.innerHeight * 0.62 && r.bottom > 140;
+    }
     function check() {
       var foot = Array.prototype.filter.call(document.querySelectorAll("footer"), function (f) { return f.offsetParent !== null; })[0];
       var past = window.scrollY > 480;
       var nearFoot = foot && foot.getBoundingClientRect().top < window.innerHeight - 40;
-      bar.classList.toggle("up", past && !nearFoot);
+      /* Hide the bar while the session buttons are on screen, so it does not cover Save a seat. */
+      bar.classList.toggle("up", past && !nearFoot && !scheduleInView());
     }
     window.addEventListener("scroll", check, { passive: true }); check();
   })();
@@ -891,55 +987,49 @@ document.addEventListener("DOMContentLoaded", function () {
     if (u) { a.href = u; a.hidden = false; } else { a.hidden = true; }
   });
 
-  /* Save a seat without leaving the page (used until a Luma link is set) */
-  if (!HTS.luma) {
-    var dlg = document.createElement("dialog");
-    dlg.className = "reg";
-    dlg.innerHTML =
-      '<form class="form" data-hts data-ok="You\'re in. We\'ll email the details within a day." novalidate>' +
-      '<button type="button" class="reg-x" aria-label="Close">×</button>' +
-      '<p class="eyebrow">Save a seat · free</p><h3 class="reg-h">Open Lab</h3><p class="reg-when" data-reg-when></p>' +
-      '<input type="hidden" name="_subject" value="Open Lab registration"><input type="hidden" name="session" data-reg-session>' +
-      '<input type="hidden" data-chip-attr="person_slug"><input type="hidden" data-chip-attr="utm_source"><input type="hidden" data-chip-attr="utm_medium"><input type="hidden" data-chip-attr="utm_campaign"><input type="hidden" data-chip-attr="utm_content"><input type="hidden" data-chip-attr="utm_term"><input type="hidden" data-chip-attr="first_scan_ts"><input type="hidden" data-chip-attr="landing_page">' +
-      '<div class="row"><div class="field"><label for="reg-name">Name</label><input id="reg-name" name="name" autocomplete="name" required></div>' +
-      '<div class="field"><label for="reg-email">Work email</label><input id="reg-email" name="email" type="email" autocomplete="email" required></div></div>' +
-      '<div class="row"><div class="field"><label for="reg-co">Company</label><input id="reg-co" name="company" autocomplete="organization"></div>' +
-      '<div class="field"><label for="reg-role">Role</label><input id="reg-role" name="role" autocomplete="organization-title"></div></div>' +
-      '<div class="field"><label for="reg-conv">What conversation do you want to practice?</label><textarea id="reg-conv" name="conversation" placeholder="Keep it general. For example: telling my VP the date slipped."></textarea></div>' +
-      '<div class="field" data-chip-field hidden><label for="reg-chip">Where did you get your chip?</label><input id="reg-chip" autocomplete="off"></div>' +
-      '<div class="field"><label for="reg-heard">How did you hear about us?</label><input id="reg-heard" name="heard_about" autocomplete="off" aria-describedby="reg-heard-hint"><p class="hint" id="reg-heard-hint">Optional. If an AI tool like ChatGPT, which one and what did you ask?</p></div>' +
-      '<label class="reg-watch"><input type="checkbox" name="watch_only" value="yes"> I\'d rather watch this time</label>' +
-      '<button class="btn btn-hot" type="submit">Save my seat</button><p class="form-status" role="status" aria-live="polite"></p></form>';
-    document.body.appendChild(dlg);
-    function nextSessionLabel() {
-      var d = HTS.dates(1)[0];
-      if (!d) return "";
-      var s = HTS.openNight.online;
-      return HTS.fmtDate(d.date, true) + " · " + s.label + " · " + s.time;
-    }
-    function openRegister(sess) {
-      HTS.syncChipField();
-      if (HTS.fillAttributionFields) HTS.fillAttributionFields(dlg);
-      dlg.querySelector("[data-reg-when]").textContent = sess || "";
-      dlg.querySelector("[data-reg-session]").value = sess || "";
-      var st = dlg.querySelector(".form-status"); st.textContent = ""; st.className = "form-status";
-      try {
-        if (dlg.showModal) dlg.showModal();
-        else dlg.setAttribute("open", "");
-      } catch (err) { dlg.setAttribute("open", ""); }
-      setTimeout(function () { var n = dlg.querySelector("#reg-name"); if (n) n.focus(); }, 50);
-    }
-    dlg.querySelector(".reg-x").addEventListener("click", function () { dlg.close(); });
-    dlg.addEventListener("click", function (e) { if (e.target === dlg) dlg.close(); });
-    document.addEventListener("click", function (e) {
-      var a = e.target.closest && e.target.closest('a[href="#register"]');
-      if (!a) return;
-      e.preventDefault();
-      openRegister(a.dataset.session || nextSessionLabel());
+  /* Save a seat stays on this page when the schedule is already here.
+     Older links used #register for the on-site form. That form is retired.
+     #register now lands on the dates. A page without dates goes to Open Lab. */
+  (function () {
+    var localDates = document.getElementById("open-lab") ? "#open-lab" : (document.getElementById("dates") ? "#dates" : "");
+    document.querySelectorAll('a[href="open-lab.html"], a[href="open-lab.html#dates"], a[href="open-lab.html#register"], a[href="#register"]').forEach(function (a) {
+      var t = (a.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+      var seat = a.classList.contains("seat") || t.indexOf("save") === 0 || t.indexOf("save a seat") !== -1 || t.indexOf("save my free") === 0;
+      if (!seat) return;
+      if (localDates) a.setAttribute("href", localDates);
+      else if (a.getAttribute("href") === "#register" || a.getAttribute("href") === "open-lab.html" || a.getAttribute("href") === "open-lab.html#register") a.setAttribute("href", "open-lab.html#dates");
     });
-    HTS.syncChipField();
-    if (location.hash === "#register") openRegister(nextSessionLabel());
-  }
+    if (location.hash === "#register" && !document.getElementById("register")) {
+      if (localDates) {
+        var alias = document.querySelector(localDates);
+        if (alias && !alias.querySelector("#register")) {
+          var span = document.createElement("span");
+          span.id = "register";
+          span.className = "anchor-alias";
+          span.setAttribute("aria-hidden", "true");
+          alias.insertBefore(span, alias.firstChild);
+        }
+      } else {
+        location.replace("open-lab.html#dates");
+      }
+    }
+  })();
+
+  /* Open a Luma checkout for the session. The real luma.com URL stays on
+     the link, so the click still works if the widget script does not. */
+  document.addEventListener("click", function (e) {
+    var a = e.target && e.target.closest && e.target.closest("a[data-luma-url]");
+    if (!a) return;
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    HTS.stampLumaSearch();
+  }, true);
+  document.addEventListener("click", function (e) {
+    HTS.restoreLumaSearch();
+    var a = e.target && e.target.closest && e.target.closest("a[data-luma-url]");
+    if (!a) return;
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    HTS.fireSeatSaved(a);
+  });
 
   var copy = document.getElementById("copy-email");
   if (copy) copy.addEventListener("click", function () {

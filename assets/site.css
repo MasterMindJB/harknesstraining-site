@@ -1087,8 +1087,10 @@ main>section.creed::before{background-image:url("blueprint.svg")!important;opaci
 .hero .pos-2 strong{font-weight:600;color:var(--on-navy)}
 
 /* rev 38: Open Lab invite line */
-#open-lab{position:relative}
-#open-lab .anchor-alias{position:absolute;top:0;left:0}
+#open-lab,#dates{position:relative}
+#open-lab .anchor-alias,#dates .anchor-alias{position:absolute;top:0;left:0}
+.luma-cal{margin:18px 0 0;font-size:.95rem}
+.luma-cal a{font-weight:600}
 #open-lab .open-lede{margin-top:16px;max-width:64ch;text-wrap:pretty;font-size:clamp(1.05rem,1.5vw,1.2rem);color:var(--ink)}
 
 /* rev 39: hover-to-open pricing, testimonial, FAQ, share menu, hover states */
