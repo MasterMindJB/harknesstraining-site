@@ -39,7 +39,7 @@ test("chip page stays out of the index, nav, and llm files", () => {
   assert.match(chip, /Not for you\? Pass the chip to a manager who needs it\./);
   const seatBtn = chip.match(/<a[^>]*data-cta-label="chip: open lab seat"[^>]*>/)[0];
   const demoBtn = chip.match(/<a[^>]*data-cta-label="chip: book demo"[^>]*>/)[0];
-  assert.match(seatBtn, /href="open-lab.html#register"/);
+  assert.match(seatBtn, /href="open-lab.html#dates"/);
   assert.equal(seatBtn.includes("utm_"), false);
   assert.match(demoBtn, /href="demo.html"/);
   assert.equal(demoBtn.includes("target="), false);
@@ -51,7 +51,17 @@ test("chip page stays out of the index, nav, and llm files", () => {
   assert.match(chip, /data-cta-label="chip: open lab seat"/);
   assert.match(chip, /data-cta-label="chip: book demo"/);
   assert.match(chip, /data-cta-location="chip"/);
-  assert.match(read("assets/site.js"), /Where did you get your chip\?/);
+  const siteJs = read("assets/site.js");
+  assert.equal(siteJs.includes("Where did you get your chip?"), false);
+  assert.equal(siteJs.includes("Open Lab registration"), false);
+  assert.match(siteJs, /luma: "https:\/\/luma\.com\/harknesstraining"/);
+  for (const url of [
+    "https://luma.com/eqaklyb2",
+    "https://luma.com/f1zqhpht",
+    "https://luma.com/1b4garxy",
+    "https://luma.com/stajwwco",
+    "https://luma.com/nfmo0u7p"
+  ]) assert.equal(siteJs.includes(url), true, url);
   assert.equal(chip.includes('href="chip'), false);
   assert.equal(/nav[\s\S]*chip\.html/.test(chip), false);
 
@@ -294,22 +304,40 @@ async function waitFor(cdp, sessionId, expression, ms = 10000) {
   throw new Error("timed out waiting for " + expression + " last=" + JSON.stringify(last));
 }
 
-async function submitRegistration(cdp, sessionId, where) {
-  await waitFor(cdp, sessionId, `document.querySelector("dialog.reg") && document.querySelector("dialog.reg").open`);
-  await evaluate(cdp, sessionId, `
-    HTS.sheetHook = "http://127.0.0.1/stub-hook";
-    document.querySelector("#reg-name").value = "Test Person";
-    document.querySelector("#reg-email").value = "test.person@example.com";
-    document.querySelector("#reg-conv").value = "telling my VP the date slipped";
-    ${where == null ? "" : `document.querySelector("#reg-chip").value = ${JSON.stringify(where)};`}
-    document.querySelector("dialog.reg form").requestSubmit();
-    true
-  `);
-  await waitFor(cdp, sessionId, `window.__posts.some(function (p) { return p.url.indexOf("stub-hook") !== -1 && p.body.indexOf("name=Test") !== -1; })`);
-  const posts = await evaluate(cdp, sessionId, `window.__posts`);
-  const formPosts = posts.filter((p) => p.url.includes("stub-hook"));
-  if (formPosts.length !== 1) throw new Error("registration posts " + JSON.stringify(posts));
-  return { params: Object.fromEntries(new URLSearchParams(formPosts[0].body)), posts, formPosts };
+async function lumaSeats(cdp, sessionId) {
+  await waitFor(cdp, sessionId, `document.querySelectorAll("a[data-luma-url]").length >= 5 && document.getElementById("luma-checkout")`);
+  return evaluate(cdp, sessionId, `({
+    dialog: !!document.querySelector("dialog.reg"),
+    seats: Array.prototype.map.call(document.querySelectorAll("a[data-luma-url]"), function (a) {
+      return {
+        date: a.getAttribute("data-session-date"),
+        format: a.getAttribute("data-session-format"),
+        url: a.getAttribute("data-luma-url"),
+        id: a.getAttribute("data-luma-event-id"),
+        href: a.getAttribute("href"),
+        action: a.getAttribute("data-luma-action")
+      };
+    }),
+    calendar: (document.querySelector(".luma-cal a") || {}).href || ""
+  })`);
+}
+
+async function clickSeat(cdp, sessionId, date, format) {
+  const sel = `a[data-session-date="${date}"][data-session-format="${format}"]`;
+  await waitFor(cdp, sessionId, `window.luma && window.luma.initCheckout && document.querySelector(${JSON.stringify(sel)})`);
+  return evaluate(cdp, sessionId, `(function () {
+    var a = document.querySelector(${JSON.stringify(sel)});
+    a.click();
+    var frame = document.querySelector(".luma-checkout--overlay iframe");
+    return {
+      href: a.getAttribute("href"),
+      luma: a.getAttribute("data-luma-url"),
+      id: a.getAttribute("data-luma-event-id"),
+      search: location.search,
+      src: frame ? frame.src : "",
+      posts: (window.__posts || []).map(function (p) { return p.url; })
+    };
+  })()`);
 }
 
 const LAYER = `(function () {
@@ -358,7 +386,7 @@ async function eventsNamed(cdp, sessionId, name) {
   return (await layer(cdp, sessionId)).filter((e) => e.name === name);
 }
 
-test("registration payload includes the chip field and never calls Apps Script", async (t) => {
+test("Open Lab registration goes to Luma and keeps chip attribution", async (t) => {
   const server = await startServer();
   const origin = "http://127.0.0.1:" + server.address().port;
   const chrome = await launchChrome();
@@ -367,29 +395,43 @@ test("registration payload includes the chip field and never calls Apps Script",
     await new Promise((resolve) => server.close(resolve));
   });
 
+  const expectedSeats = [
+    ["2027-01-21", "Online", "https://luma.com/eqaklyb2", "evt-blltQcw13uicC9g"],
+    ["2027-02-11", "Online", "https://luma.com/f1zqhpht", "evt-MWEWhJvisIaKLCG"],
+    ["2027-02-11", "El Segundo, CA", "https://luma.com/1b4garxy", "evt-VBGwwcnM5o6kC1z"],
+    ["2027-03-04", "Online", "https://luma.com/stajwwco", "evt-NyZ6n1DAP8gfDgC"],
+    ["2027-03-04", "El Segundo, CA", "https://luma.com/nfmo0u7p", "evt-37xDp4WDfmW2Mdn"]
+  ];
+
   const chipVisit = await openPage(chrome.cdp, origin + "/open-lab?utm_source=chip&utm_medium=offline&utm_campaign=chip-openlab#register");
-  const sent = await submitRegistration(chrome.cdp, chipVisit.sessionId, "the networking table");
-  assert.equal(sent.formPosts.length, 1);
-  assert.equal(sent.formPosts[0].url, "http://127.0.0.1/stub-hook");
-  assert.equal(sent.posts.some((p) => p.url.includes("script.google.com")), false);
-  assert.equal(sent.params.source, "chip");
-  assert.equal(sent.params.chip_where, "the networking table");
-  assert.match(sent.params.conversation, /telling my VP the date slipped/);
-  assert.match(sent.params.conversation, /\[chip\] got it at: the networking table/);
-  assert.equal(sent.params._subject, "Open Lab registration");
-  assert.equal(sent.params.utm_source, "chip");
-  assert.equal(sent.params.utm_medium, "offline");
-  assert.equal(sent.params.utm_campaign, "chip-openlab");
-  assert.equal(sent.params.person_slug, "");
-  assert.match(sent.params.conversation, /chip-person: slug=; source=chip; medium=offline; campaign=chip-openlab/);
-  const fieldShown = await evaluate(chrome.cdp, chipVisit.sessionId, `document.querySelector("[data-chip-field]").hidden === false && document.querySelector("#reg-chip").name === "chip_where" && document.querySelector("[data-chip-field] label").textContent === "Where did you get your chip?"`);
-  assert.equal(fieldShown, true);
+  const listed = await lumaSeats(chrome.cdp, chipVisit.sessionId);
+  assert.equal(listed.dialog, false);
+  assert.equal(listed.calendar, "https://luma.com/harknesstraining");
+  assert.deepEqual(listed.seats.map((s) => [s.date, s.format, s.url, s.id]), expectedSeats);
+  for (const seat of listed.seats) {
+    assert.equal(seat.action, "checkout");
+    assert.match(seat.href, new RegExp(seat.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.match(seat.href, /utm_source=chip/);
+    assert.match(seat.href, /utm_medium=offline/);
+    assert.match(seat.href, /utm_campaign=chip-openlab/);
+  }
+  const clicked = await clickSeat(chrome.cdp, chipVisit.sessionId, "2027-01-21", "Online");
+  assert.equal(clicked.posts.some((url) => url.includes("script.google.com")), false);
+  assert.match(clicked.src, /\/embed\/event\/evt-blltQcw13uicC9g\/simple/);
+  assert.match(clicked.src, /utm_source=chip/);
+  assert.match(clicked.src, /utm_medium=offline/);
+  assert.match(clicked.src, /utm_campaign=chip-openlab/);
+  assert.match(clicked.search, /utm_source=chip/);
   const seatEvents = await eventsNamed(chrome.cdp, chipVisit.sessionId, "seat_saved");
   assert.equal(seatEvents.length, 1);
   assert.equal(seatEvents[0].params.source, "chip");
   assert.equal(seatEvents[0].params.chip_medium, "offline");
   assert.equal(seatEvents[0].params.chip_campaign, "chip-openlab");
   assert.equal(seatEvents[0].params.person_slug, undefined);
+  assert.equal(seatEvents[0].params.session_date, "2027-01-21");
+  assert.equal(seatEvents[0].params.session_format, "Online");
+  assert.equal(seatEvents[0].params.luma_url, "https://luma.com/eqaklyb2");
+  assert.match(seatEvents[0].params.session, /Online/);
   const scanOnUtm = (await layer(chrome.cdp, chipVisit.sessionId)).filter((e) => e.name === "chip_scan");
   assert.equal(scanOnUtm.length, 1);
   assertScanFields(scanOnUtm[0].params, {
@@ -401,35 +443,22 @@ test("registration payload includes the chip field and never calls Apps Script",
   });
   assert.equal(scanOnUtm[0].params.person_slug, undefined);
 
-  const blank = await evaluate(chrome.cdp, chipVisit.sessionId, `
-    window.__posts = [];
-    HTS.sheetHook = "http://127.0.0.1/stub-hook";
-    document.querySelector("#reg-name").value = "Test Person";
-    document.querySelector("#reg-email").value = "test.person@example.com";
-    document.querySelector("#reg-conv").value = "telling my VP the date slipped";
-    document.querySelector("#reg-chip").value = "   ";
-    document.querySelector("dialog.reg form").requestSubmit();
-    true
-  `);
-  assert.equal(blank, true);
-  const blankBody = await waitFor(chrome.cdp, chipVisit.sessionId, `(window.__posts.find(function (p) { return p.body.indexOf("name=Test") !== -1; }) || {}).body || ""`);
-  const blankParams = Object.fromEntries(new URLSearchParams(blankBody));
-  assert.equal(blankParams.source, "chip");
-  assert.equal(blankParams.chip_where, "");
-  assert.match(blankParams.conversation, /\[chip\]$/);
-  assert.equal(blankParams.conversation.includes("got it at:"), false);
-
   const plain = await openPage(chrome.cdp, origin + "/open-lab#register");
-  const plainSent = await submitRegistration(chrome.cdp, plain.sessionId, null);
-  assert.equal(plainSent.params.source, undefined);
-  assert.equal(plainSent.params.chip_where, undefined);
-  assert.equal(plainSent.params.conversation, "telling my VP the date slipped");
-  assert.equal(plainSent.posts.some((p) => p.url.includes("script.google.com")), false);
-  const fieldHidden = await evaluate(chrome.cdp, plain.sessionId, `document.querySelector("[data-chip-field]").hidden === true && document.querySelector("#reg-chip").name === ""`);
-  assert.equal(fieldHidden, true);
+  const plainList = await lumaSeats(chrome.cdp, plain.sessionId);
+  assert.equal(plainList.dialog, false);
+  assert.deepEqual(plainList.seats.map((s) => [s.date, s.format, s.url, s.id]), expectedSeats);
+  for (const seat of plainList.seats) assert.equal(seat.href.includes("utm_"), false);
+  const plainClick = await clickSeat(chrome.cdp, plain.sessionId, "2027-02-11", "El Segundo, CA");
+  assert.equal(plainClick.posts.some((url) => url.includes("script.google.com")), false);
+  assert.match(plainClick.src, /\/embed\/event\/evt-VBGwwcnM5o6kC1z\/simple/);
+  assert.equal(plainClick.search.includes("utm_"), false);
   const plainSeat = await eventsNamed(chrome.cdp, plain.sessionId, "seat_saved");
   assert.equal(plainSeat.length, 1);
   assert.equal(plainSeat[0].params.source, undefined);
+  assert.equal(plainSeat[0].params.session_date, "2027-02-11");
+  assert.equal(plainSeat[0].params.session_format, "El Segundo, CA");
+  assert.equal(plainSeat[0].params.luma_url, "https://luma.com/1b4garxy");
+  assert.equal(plainSeat[0].params.chip_source, undefined);
   assert.equal((await layer(chrome.cdp, plain.sessionId)).some((e) => e.name === "chip_scan"), false);
 
   const typed = await openPage(chrome.cdp, origin + "/chip");
@@ -440,7 +469,7 @@ test("registration payload includes the chip field and never calls Apps Script",
     stored: sessionStorage.getItem("hts_utm_source"),
     bar: document.querySelector(".mbar") ? "yes" : "no"
   })`);
-  assert.equal(doors.openLab, "open-lab.html#register");
+  assert.equal(doors.openLab, "open-lab.html#dates");
   assert.equal(doors.demo, origin + "/demo.html");
   assert.equal(doors.stored, null);
   assert.equal(doors.bar, "no");
@@ -529,25 +558,21 @@ test("registration payload includes the chip field and never calls Apps Script",
   assert.equal(await evaluate(chrome.cdp, scanned.sessionId, `sessionStorage.getItem("hts_utm_source")`), "chip");
 
   await chrome.cdp.send("Page.navigate", { url: origin + "/open-lab#register" }, scanned.sessionId);
-  await waitFor(chrome.cdp, scanned.sessionId, `document.querySelector("dialog.reg") && document.querySelector("dialog.reg").open && document.querySelector("[data-chip-field]").hidden === false`);
+  const hopped = await clickSeat(chrome.cdp, scanned.sessionId, "2027-03-04", "Online");
   assert.equal((await layer(chrome.cdp, scanned.sessionId)).some((e) => e.name === "chip_scan"), false);
-  const genericFields = await evaluate(chrome.cdp, scanned.sessionId, `Object.fromEntries(Array.prototype.map.call(document.querySelectorAll("dialog.reg input[data-chip-attr]"), function (el) { return [el.name, el.value]; }))`);
-  assert.equal(genericFields.utm_medium, "qr");
-  assert.equal(genericFields.utm_campaign, "poker-chip");
-  assert.equal(genericFields.person_slug, "");
-  assert.match(genericFields.first_scan_ts, /^\d{4}-\d{2}-\d{2}T/);
-  assert.match(genericFields.landing_page, /^\/chip\?s=qr/);
-  const hopped = await submitRegistration(chrome.cdp, scanned.sessionId, "passed across the table");
-  assert.equal(hopped.params.source, "chip");
-  assert.equal(hopped.params.chip_where, "passed across the table");
-  assert.equal(hopped.params.utm_medium, "qr");
-  assert.equal(hopped.params.utm_campaign, "poker-chip");
-  assert.match(hopped.params.conversation, /\[chip\] got it at: passed across the table/);
-  assert.match(hopped.params.conversation, /chip-person:/);
-  assert.equal(hopped.posts.some((p) => p.url.includes("script.google.com")), false);
+  assert.equal(hopped.posts.some((url) => url.includes("script.google.com")), false);
+  assert.match(hopped.href, /utm_medium=qr/);
+  assert.match(hopped.href, /utm_campaign=poker-chip/);
+  assert.match(hopped.src, /utm_medium=qr/);
+  assert.match(hopped.src, /utm_campaign=poker-chip/);
+  assert.equal(hopped.search.includes("utm_"), false);
   const hoppedSeat = await eventsNamed(chrome.cdp, scanned.sessionId, "seat_saved");
   assert.equal(hoppedSeat.length, 1);
   assert.equal(hoppedSeat[0].params.source, "chip");
+  assert.equal(hoppedSeat[0].params.chip_medium, "qr");
+  assert.equal(hoppedSeat[0].params.chip_campaign, "poker-chip");
+  assert.equal(hoppedSeat[0].params.person_slug, undefined);
+  assert.equal(hoppedSeat[0].params.luma_url, "https://luma.com/stajwwco");
 
   const demoPlain = await openPage(chrome.cdp, origin + "/demo");
   await waitFor(chrome.cdp, demoPlain.sessionId, `document.querySelector("h1") && document.querySelector("h1").textContent === "Book your demo"`);
@@ -563,29 +588,6 @@ test("registration payload includes the chip field and never calls Apps Script",
   `);
   assert.equal(plainDemo.page_path, "demo");
   assert.equal(plainDemo.source, undefined);
-
-  const heardReg = await evaluate(chrome.cdp, plain.sessionId, `
-    window.__posts = [];
-    HTS.sheetHook = "http://127.0.0.1/stub-hook";
-    var input = document.querySelector("#reg-heard");
-    input.value = "ChatGPT, asked about practice for new managers in El Segundo";
-    document.querySelector("#reg-name").value = "Test Person";
-    document.querySelector("#reg-email").value = "test.person@example.com";
-    document.querySelector("#reg-conv").value = "telling my VP the date slipped";
-    document.querySelector("dialog.reg form").requestSubmit();
-    input.required === false && input.getAttribute("name") === "heard_about"
-  `);
-  assert.equal(heardReg, true);
-  const heardBody = await waitFor(chrome.cdp, plain.sessionId, `(window.__posts.find(function (p) { return p.body.indexOf("heard_about=ChatGPT") !== -1; }) || {}).body || ""`);
-  const heardParams = Object.fromEntries(new URLSearchParams(heardBody));
-  assert.equal(heardParams.heard_about, "ChatGPT, asked about practice for new managers in El Segundo");
-  assert.match(heardParams.conversation, /telling my VP the date slipped/);
-  assert.match(heardParams.conversation, /\[heard about\] ChatGPT, asked about practice for new managers in El Segundo/);
-  assert.equal(heardParams._subject, "Open Lab registration");
-  const heardSeats = (await layer(chrome.cdp, plain.sessionId)).filter((e) => e.name === "seat_saved" && e.params && e.params.heard_about);
-  assert.equal(heardSeats.length, 1);
-  assert.equal(heardSeats[0].params.heard_about, "ChatGPT, asked about practice for new managers in El Segundo");
-  assert.equal(heardSeats[0].params.source, undefined);
 
   const heardDemo = await evaluate(chrome.cdp, demoPlain.sessionId, `(function () {
     window.__posts = [];
@@ -719,36 +721,27 @@ test("registration payload includes the chip field and never calls Apps Script",
   assert.equal(clicks[0].params.label, "chip: open lab seat");
   assert.equal(clicks[1].params.person_slug, slug);
 
-  await chrome.cdp.send("Page.navigate", { url: origin + "/open-lab#register" }, person.sessionId);
-  await waitFor(chrome.cdp, person.sessionId, `document.querySelector("dialog.reg") && document.querySelector("dialog.reg").open && document.querySelector("dialog.reg input[name=person_slug]")`);
-  const personFields = await evaluate(chrome.cdp, person.sessionId, `Object.fromEntries(Array.prototype.map.call(document.querySelectorAll("dialog.reg input[data-chip-attr]"), function (el) { return [el.getAttribute("data-chip-attr"), { name: el.name, value: el.value }]; }))`);
-  for (const key of ["person_slug", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "first_scan_ts", "landing_page"]) {
-    assert.equal(personFields[key].name, key, key);
-  }
-  assert.equal(personFields.person_slug.value, slug);
-  assert.equal(personFields.utm_source.value, "chip");
-  assert.equal(personFields.utm_medium.value, "handwritten");
-  assert.equal(personFields.utm_campaign.value, "chip_jan27");
-  assert.equal(personFields.utm_content.value, slug);
-  assert.equal(personFields.utm_term.value, "note");
-  assert.equal(personFields.first_scan_ts.value, firstTs);
-  assert.match(personFields.landing_page.value, /utm_content=alan-cherry-divergent/);
-  const signed = await submitRegistration(chrome.cdp, person.sessionId, "with the note");
-  assert.equal(signed.params.person_slug, slug);
-  assert.equal(signed.params.utm_medium, "handwritten");
-  assert.equal(signed.params.utm_campaign, "chip_jan27");
-  assert.equal(signed.params.utm_content, slug);
-  assert.equal(signed.params.utm_term, "note");
-  assert.equal(signed.params.first_scan_ts, firstTs);
-  assert.match(signed.params.landing_page, /utm_content=alan-cherry-divergent/);
-  assert.match(signed.params.conversation, /chip-person: slug=alan-cherry-divergent/);
-  assert.match(signed.params.conversation, /\[chip\] got it at: with the note/);
-  assert.equal(signed.params.source, "chip");
-  assert.equal(signed.posts.some((p) => p.url.includes("script.google.com")), false);
+  await chrome.cdp.send("Page.navigate", { url: origin + "/open-lab#dates" }, person.sessionId);
+  const signed = await clickSeat(chrome.cdp, person.sessionId, "2027-03-04", "El Segundo, CA");
+  assert.equal((await layer(chrome.cdp, person.sessionId)).some((e) => e.name === "chip_scan"), false);
+  assert.match(signed.href, /utm_content=alan-cherry-divergent/);
+  assert.match(signed.href, /utm_medium=handwritten/);
+  assert.match(signed.href, /utm_campaign=chip_jan27/);
+  assert.match(signed.href, /utm_term=note/);
+  assert.match(signed.src, /utm_content=alan-cherry-divergent/);
+  assert.match(signed.src, /utm_medium=handwritten/);
+  assert.match(signed.src, /\/embed\/event\/evt-37xDp4WDfmW2Mdn\/simple/);
+  assert.equal(signed.search.includes("utm_"), false);
+  assert.equal(signed.posts.some((url) => url.includes("script.google.com")), false);
   const signedSeat = await eventsNamed(chrome.cdp, person.sessionId, "seat_saved");
   assert.equal(signedSeat.length, 1);
   assert.equal(signedSeat[0].params.person_slug, slug);
   assert.equal(signedSeat[0].params.source, "chip");
+  assert.equal(signedSeat[0].params.chip_medium, "handwritten");
+  assert.equal(signedSeat[0].params.chip_campaign, "chip_jan27");
+  assert.equal(signedSeat[0].params.session_date, "2027-03-04");
+  assert.equal(signedSeat[0].params.session_format, "El Segundo, CA");
+  assert.equal(signedSeat[0].params.luma_url, "https://luma.com/nfmo0u7p");
 
   await chrome.cdp.send("Page.navigate", { url: origin + "/demo" }, person.sessionId);
   await waitFor(chrome.cdp, person.sessionId, `document.querySelector("#demo-heard input[name=person_slug]")`);

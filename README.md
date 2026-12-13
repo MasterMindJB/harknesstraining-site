@@ -15,12 +15,13 @@ Six pages, one stylesheet, two scripts. No build step: upload this folder as-is 
 
 The top of the file holds every link and the Open Lab schedule.
 
-- `luma`: optional. Until it is set, "Save a seat" opens a short registration form on the page (sent through Formspree). Paste a Luma calendar link to send people to Luma instead.
+- `luma`: the Luma calendar, `https://luma.com/harknesstraining`. Session buttons use `lumaEvents` when that date has its own event page. Any other date, and the "See every Open Lab date" link, use this calendar. Registration is only on Luma. The site does not keep a second Open Lab sign-up form.
 - `formspree`: paste the Formspree form ID (the part after `formspree.io/f/`). Until then, forms open an email to hello@ with the details filled in.
 - `social`: LinkedIn, YouTube and X links. An icon only appears once its link is filled in.
 - `demoBooking`: the Google Calendar booking link (already set).
 - `demoEmbed`: optional. In Google Calendar, open the appointment schedule, choose Share → Website embed → Inline, and paste the long URL (it ends in `?gv=true`). The demo page then shows the calendar on the page.
-- `openNight`: first date (Oct 29), every 3 weeks, 4 upcoming dates shown. Every Open Lab has an online session (12:00–1:30 PM). From `inPersonFrom` (Dec 1, 2026) the first Open Lab of each month also has an in-person session (6:00–7:30 PM in El Segundo; the address goes out after registration). Past dates drop off automatically. To cancel a date, add it to `skip`, e.g. `skip: ["2026-12-31"]`.
+- `openNight`: first date (Oct 29), every 3 weeks, 4 upcoming dates shown. Every Open Lab has an online session (12:00–1:30 PM). From `inPersonFrom` (Dec 1, 2026) the first Open Lab of each month also has an in-person session (6:00–7:30 PM in El Segundo, CA; the address goes out after registration). Past dates drop off automatically. To cancel a date, add it to `skip`, e.g. `skip: ["2026-12-31"]`.
+- `lumaEvents`: the live sessions, keyed by `YYYY-MM-DD|online` or `YYYY-MM-DD|inperson`. Each value has the public `url` (`https://luma.com/...`) and the `evt-` id Luma's checkout modal needs. Save a seat opens that checkout on the page. The public URL stays on the link if the widget does not load.
 
 ## Share preview, icon and phone bar
 
@@ -38,7 +39,7 @@ Use the same questions on each event:
 
 ## Formspree
 
-One form handles all five site forms (Open Lab registration, contact, the pricing estimate, custom program inquiries, after-Open-Night). Each submission arrives with a subject line saying which form it came from. To also send the estimate to the buyer automatically, turn on Formspree's autoresponse (a paid plan feature); otherwise reply by hand.
+Open Lab registration is on Luma, one event per session, so headcount stays in one place. The site forms that remain (contact, the pricing estimate, custom program inquiries, after-Open-Night, and the demo "how did you hear about us" note) still post to the Google Sheet. Each submission arrives with a subject line saying which form it came from. To also send the estimate to the buyer automatically, turn on Formspree's autoresponse (a paid plan feature); otherwise reply by hand.
 
 ## Go live
 
@@ -53,7 +54,7 @@ One form handles all five site forms (Open Lab registration, contact, the pricin
 
 ## Browser caching
 
-Pages load `assets/site.css?v=N` and `assets/site.js?v=N`. After changing either file, raise `N` on every page that loads it so returning visitors get the new version instead of a stale copy. `site.js` is currently `?v=63`.
+Pages load `assets/site.css?v=N` and `assets/site.js?v=N`. After changing either file, raise `N` on every page that loads it so returning visitors get the new version instead of a stale copy. `site.js` is currently `?v=64`. `site.css` is currently `?v=73`.
 
 ## Poker chip QR codes
 
@@ -70,6 +71,8 @@ A scan is stored in `localStorage` (`hts_chip`), `sessionStorage`, and a first-p
 Signup and demo forms (Open Lab, demo, custom, contact, estimate, after Open Lab) get hidden fields when a chip scan is on file: `person_slug`, `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term`, `first_scan_ts`, `landing_page`. The same facts are appended as a `chip-person:` line on the message, because the Apps Script may drop keys it does not already have a column for. To give them their own columns on the HTS Website Submissions sheet, add those eight field names. `source` and `chip_where` are unchanged.
 
 `chip_scan` describes the scan. `cta_click`, `seat_saved`, and `demo_request` include `person_slug` (and `chip_source`, `chip_medium`, `chip_campaign`) when a slug is on file. `seat_saved` and `demo_request` still send `source=chip` as they did before.
+
+`seat_saved` fires when someone clicks Save a seat on a session (the click that opens Luma checkout). It includes `session`, `session_date`, `session_format`, and `luma_url`. It is the click, not a confirmed Luma registration. Luma's checkout widget may also send a `purchase` event when registration completes. A chip scan's UTMs are copied onto the Luma link, and for the checkout iframe they are placed on the page URL only for that click, then the address bar is put back so a refresh is not a second scan.
 
 ### GA4 custom dimensions to create
 
